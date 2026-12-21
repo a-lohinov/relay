@@ -93,3 +93,7 @@ Relay reads limits only from what the tools leave on your Mac. It doesn't read t
 - [Lobe Icons](https://github.com/lobehub/lobe-icons): tool logos, under the [MIT License](logos/LICENSE)
 
 Product names and logos belong to their owners. Relay is not affiliated with them.
+
+## License
+
+Relay is available under the [MIT License](LICENSE). The tool logos in `logos/` are covered by [their own notice](logos/LICENSE).
