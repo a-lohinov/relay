@@ -1,0 +1,41 @@
+{
+  "name": "Relay",
+  "identifier": "com.example.relay",
+  "version": "0.1.0",
+  "out": "build",
+  "ios": {
+    "minimumSystemVersion": "17.0"
+  },
+  "android": {
+    "minSdk": 26
+  },
+  "macos": {
+    "minimumSystemVersion": "14.0",
+    "infoPlist": {
+      "NSServices": [
+        {
+          "NSMenuItem": {
+            "default": "New Terminal Tab in Relay at Folder"
+          },
+          "NSMessage": "newTab",
+          "NSPortName": "Relay",
+          "NSSendFileTypes": [
+            "public.folder"
+          ],
+          "NSRequiredContext": {}
+        },
+        {
+          "NSMenuItem": {
+            "default": "New Terminal Project in Relay at Folder"
+          },
+          "NSMessage": "newProject",
+          "NSPortName": "Relay",
+          "NSSendFileTypes": [
+            "public.folder"
+          ],
+          "NSRequiredContext": {}
+        }
+      ]
+    }
+  }
+}

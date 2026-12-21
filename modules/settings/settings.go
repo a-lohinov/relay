@@ -1,0 +1,155 @@
+// Package settings is Relay's settings window: native, in SwiftUI with
+// SettingsKit, implemented in swift/ (see AGENTS.md).
+package settings
+
+// Appearance is the light or dark look of the app.
+type Appearance string
+
+// The appearances.
+const (
+	AppearanceSystem Appearance = "system"
+	AppearanceLight  Appearance = "light"
+	AppearanceDark   Appearance = "dark"
+)
+
+// Folder is where the shell of a new tab starts.
+type Folder string
+
+// The folders. Tabs of a project start in the project's, whatever this is.
+const (
+	FolderHome    Folder = "home"
+	FolderCurrent Folder = "current"
+	FolderCustom  Folder = "custom"
+)
+
+// Cursor is the shape of the terminal's cursor.
+type Cursor string
+
+// The shapes.
+const (
+	CursorBlock     Cursor = "block"
+	CursorBar       Cursor = "bar"
+	CursorUnderline Cursor = "underline"
+)
+
+// RightClick is what a secondary click in the terminal does.
+type RightClick string
+
+// The actions.
+const (
+	RightClickMenu        RightClick = "menu"
+	RightClickPaste       RightClick = "paste"
+	RightClickCopyOrPaste RightClick = "copyOrPaste"
+)
+
+// ClipboardRead is what a program reading the clipboard gets.
+type ClipboardRead string
+
+// The answers.
+const (
+	ClipboardReadAsk   ClipboardRead = "ask"
+	ClipboardReadAllow ClipboardRead = "allow"
+	ClipboardReadDeny  ClipboardRead = "deny"
+)
+
+// Values are the settings the window shows and the user changes.
+type Values struct {
+	// OpenAtLogin starts Relay as the user logs in.
+	OpenAtLogin bool
+	// TabAtLaunch opens a tab in new windows, rather than the start screen.
+	TabAtLaunch bool
+	// Folder is where new tabs start, and CustomFolder the folder of
+	// FolderCustom.
+	Folder       Folder
+	CustomFolder string
+	// ConfirmClose asks before closing a tab whose command is running.
+	ConfirmClose bool
+	// CloseWithLastTab closes the window with its last tab.
+	CloseWithLastTab bool
+
+	// Appearance is the app's look, the system's by default.
+	Appearance Appearance
+	// Translucent shows the desktop, blurred, behind the windows.
+	Translucent bool
+	// ShowFolder shows a tab's folder after its name.
+	ShowFolder bool
+	// LightTheme and DarkTheme name the terminal's colors in light and
+	// dark windows: Relay's own when empty.
+	LightTheme string
+	DarkTheme  string
+
+	// FontFamily is the terminal's font: the system's monospaced one when
+	// empty. FontSize is in points, LineHeight a multiple of the font's.
+	FontFamily  string
+	FontSize    float64
+	LineHeight  float64
+	ThickenFont bool
+	Cursor      Cursor
+	CursorBlink bool
+
+	// Shell is the path of the shell: the user's login shell when empty.
+	Shell string
+	// ScrollbackMB is how much output a tab keeps, in megabytes.
+	ScrollbackMB int
+	// ScrollSpeed is a multiple of the usual speed.
+	ScrollSpeed   float64
+	OptionAsAlt   bool
+	CopyOnSelect  bool
+	RightClick    RightClick
+	ClipboardRead ClipboardRead
+
+	// Notifications shows those that programs send.
+	Notifications bool
+	// BellSound plays the alert sound at a program's bell, and BellBounce
+	// bounces the Dock icon while Relay is in the background.
+	BellSound  bool
+	BellBounce bool
+
+	// HideTools hides the bar of the AI tools, and HiddenTools those it
+	// names, a line each. ClaudeLimits shows the limits of Claude Code, to
+	// whose settings Relay adds a status line.
+	HideTools    bool
+	HiddenTools  string
+	ClaudeLimits bool
+}
+
+// Shortcut is a keyboard shortcut the window lists.
+type Shortcut struct {
+	Section string
+	Label   string
+	Keys    string
+}
+
+// Tool is an AI tool installed on this Mac. Logo is an SVG document, or "".
+type Tool struct {
+	Name   string
+	Detail string
+	Logo   string
+}
+
+// Info is what the window shows that the user does not change.
+type Info struct {
+	Version     string
+	Engine      string
+	LightThemes []string
+	DarkThemes  []string
+	// LoginShell is the user's, and Shells those of the system.
+	LoginShell string
+	Shells     []string
+	Shortcuts  []Shortcut
+	// Tools are the AI tools installed.
+	Tools []Tool
+	// Defaults are the values that Restore Defaults sets.
+	Defaults Values
+}
+
+// SettingsWindow is the settings window.
+//
+//mygo:native
+//mygo:mainthread
+type SettingsWindow interface {
+	// Show opens the window, or brings it to the front, showing values, on
+	// the page titled page, or the one it showed last when "". onChange
+	// gets the values each time the user changes one.
+	Show(values Values, info Info, page string, onChange func(values Values))
+}
