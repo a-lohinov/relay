@@ -16,6 +16,7 @@ Relay is written in Go with [MyGo](https://mygo.run)'s native UI. The terminal i
 - **Command Palette.** Find any command, tab, or project with <kbd>⇧⌘P</kbd>.
 - **Git.** The current branch shows beside the title, and projects can open tabs in their worktrees.
 - **AI tools.** Relay detects 25 tools, including Claude Code and Codex. A tab running one takes its name, and its logo where Relay has one.
+- **Program icons.** Tabs show the icon and name of what runs in them: Vim, Docker, Node.js, [Mole](https://github.com/tw93/mole), and more than 50 others.
 - **Usage limits.** Rings below the terminal show how much of your Codex and Claude Code limits you have used.
 - **Finder services.** Open a folder as a tab or a project from the Services menu.
 - **Native look.** Light and dark appearance, a translucent background, and a System Settings–style settings window.
@@ -82,7 +83,7 @@ Relay reads limits only from what the tools leave on your Mac. It doesn't read t
 | --- | --- |
 | `*.go` | The app: windows, sidebar, tabs, palette, menus |
 | `modules/` | Native Swift modules: settings, keyboard, display, Finder services |
-| `logos/` | Logos of the AI tools |
+| `logos/` | Logos of the AI tools and programs |
 | `mygo.json` | App name, identifier, and build settings |
 
 ## Credits
@@ -90,10 +91,11 @@ Relay reads limits only from what the tools leave on your Mac. It doesn't read t
 - [MyGo](https://github.com/egoist/mygo): app framework and native UI
 - [Ghostty](https://github.com/ghostty-org/ghostty): terminal emulation, through libghostty
 - [SettingsKit](https://github.com/Aeastr/SettingsKit): settings window
-- [Lobe Icons](https://github.com/lobehub/lobe-icons): tool logos, under the [MIT License](logos/LICENSE)
+- [Lobe Icons](https://github.com/lobehub/lobe-icons): AI tool logos
+- [Simple Icons](https://github.com/simple-icons/simple-icons): program logos
 
 Product names and logos belong to their owners. Relay is not affiliated with them.
 
 ## License
 
-Relay is available under the [MIT License](LICENSE). The tool logos in `logos/` are covered by [their own notice](logos/LICENSE).
+Relay is available under the [MIT License](LICENSE). The logos in `logos/` are not: see [their own notice](logos/LICENSE).

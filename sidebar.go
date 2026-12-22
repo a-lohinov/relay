@@ -206,10 +206,11 @@ func (w *window) tabItem(t *tab) {
 		return idle(w.look())
 	})).OnClick(func() { w.selected.Set(t.id) }).ContextMenu(func(m *ui.Menu) { w.tabMenu(m, t) }).Children(func() {
 		drawIcon(func() *ui.SVG {
-			if t.pinned.Get() && t.tool.Get() == "" {
+			icon := t.icon()
+			if t.pinned.Get() && icon == terminalIcon {
 				return pinIcon
 			}
-			return t.icon()
+			return icon
 		}, 16)
 		w.label(t, folderName).Style(s.Grow(1))
 		// Unread: a dot where Close comes under the pointer.

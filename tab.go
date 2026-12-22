@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,10 +29,11 @@ type tab struct {
 	program *ui.Signal[string]
 	// running is whether a command runs, as far as the shell tells: zsh does.
 	running *ui.Signal[bool]
-	// tool is the name of the AI tool running in it, "" for none, which
-	// mark finds.
+	// tool is the name of the program running in it, of those that Relay
+	// knows, "" for none. tty is the device of its terminal, 0 until known,
+	// which finds it.
 	tool *ui.Signal[string]
-	mark string
+	tty  int32
 	// dir is the shell's folder.
 	dir *ui.Signal[string]
 	// custom is the name the user gave it, "" for none; renaming shows a
@@ -62,17 +64,27 @@ func (t *tab) name() string {
 	if name := t.custom.Get(); name != "" {
 		return name
 	}
-	if tool := toolNamed(t.tool.Get()); tool != nil {
+	tool := toolNamed(t.tool.Get())
+	if tool != nil && isAI(tool.name) {
 		return tool.shortName()
 	}
 	if p := t.program.Get(); p != "" {
 		return p
+	}
+	if tool != nil {
+		return tool.name
 	}
 	return t.shell
 }
 
 // titled takes a title that the terminal got.
 func (t *tab) titled(title string) {
+	if dev, ok := strings.CutPrefix(title, ttyTitle); ok {
+		if n, err := strconv.ParseInt(dev, 10, 32); err == nil && t.tty == 0 {
+			t.tty = int32(n)
+		}
+		return
+	}
 	t.title, t.titleAt = strings.TrimSpace(title), time.Now()
 	// The title of a prompt says what the name and the folder do. Shells
 	// that do not tell when commands run show every title.
@@ -133,7 +145,7 @@ func (w *window) newTabAt(g *group, dir string) {
 	t := &tab{
 		id: fmt.Sprint(w.next), group: g, shell: shellName(loginShell()),
 		program: ui.NewSignal(""), running: ui.NewSignal(false), dir: ui.NewSignal(dir),
-		tool: ui.NewSignal(""), mark: newMark(),
+		tool:   ui.NewSignal(""),
 		custom: ui.NewSignal(""), renaming: ui.NewSignal(false), branch: ui.NewSignal(""),
 		pinned: ui.NewSignal(false), muted: ui.NewSignal(false), unread: ui.NewSignal(false),
 	}
@@ -142,7 +154,6 @@ func (w *window) newTabAt(g *group, dir string) {
 	}
 	o := terminalOptions(current)
 	o.Dir = dir
-	o.Env = append(o.Env, tabMark+"="+t.mark)
 	// The menu's commands, for the keys it does not get: ⌘= is ⌘+ too.
 	o.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
 		if key == ui.KeyEqual && mods&^ui.Shift == ui.Super {

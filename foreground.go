@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -16,24 +16,26 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// tabMark is the variable that a tab's shell gives what runs in it, by
-// which Relay knows the tab of a program.
-const tabMark = "RELAY_TAB"
+// ttyTitle starts the title by which Relay tells a tab its terminal's
+// device: the terminal plugin does not say which its shell got.
+const ttyTitle = "relay-tty:"
 
-var marks atomic.Int64
-
-// newMark returns a mark that no other tab has, of this Relay or another.
-func newMark() string { return fmt.Sprintf("%d.%d", os.Getpid(), marks.Add(1)) }
-
-// toolNamed returns the AI tool of name, nil for none.
+// toolNamed returns the program of name, an AI tool or another, nil for
+// none.
 func toolNamed(name string) *aiTool {
-	if i := slices.IndexFunc(aiTools, func(t aiTool) bool { return t.name == name }); i >= 0 {
-		return &aiTools[i]
+	for _, known := range [][]aiTool{aiTools, terminalPrograms} {
+		if i := slices.IndexFunc(known, func(t aiTool) bool { return t.name == name }); i >= 0 {
+			return &known[i]
+		}
 	}
 	return nil
 }
 
-// icon is the logo of the AI tool that runs in t, or the terminal's icon.
+func isAI(name string) bool {
+	return slices.ContainsFunc(aiTools, func(t aiTool) bool { return t.name == name })
+}
+
+// icon is the logo of the program that runs in t, or the terminal's icon.
 func (t *tab) icon() *ui.SVG {
 	if tool := toolNamed(t.tool.Get()); tool != nil {
 		return tool.icon()
@@ -41,93 +43,174 @@ func (t *tab) icon() *ui.SVG {
 	return terminalIcon
 }
 
-// runningTools returns the AI tools in the foreground of terminals, by the
-// marks of their tabs.
-func runningTools() map[string]string {
-	found := map[string]string{}
+// announced are the shells that were told their devices, by their IDs.
+var announced sync.Map
+
+// announce writes the title with its device to the terminal of a shell,
+// once, as a program in it would. The tab takes it in titled.
+func announce(shell int32, dev int32) {
+	if _, done := announced.LoadOrStore(shell, true); done {
+		return
+	}
+	path := fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(uint32(dev))))
+	var st unix.Stat_t
+	if unix.Stat(path, &st) != nil || st.Rdev != dev {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "\x1b]2;%s%d\a", ttyTitle, dev)
+}
+
+// runningTools returns the programs that Relay knows in the foreground of
+// its tabs' terminals, by the devices of these.
+func runningTools() map[int32]string {
+	found := map[int32]string{}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
 	if err != nil {
 		return found
 	}
-	for _, p := range procs {
-		if p.Eproc.Tdev == -1 || p.Eproc.Tpgid != p.Eproc.Pgid {
-			continue // of no terminal, or not in its foreground
-		}
-		data, err := unix.SysctlRaw("kern.procargs2", int(p.Proc.P_pid))
-		if err != nil {
+	for _, shell := range procs {
+		// The shells are Relay's own children, each leading a terminal.
+		if int(shell.Eproc.Ppid) != os.Getpid() || shell.Eproc.Tdev == -1 || shell.Eproc.Pgid != shell.Proc.P_pid {
 			continue
 		}
-		tool := toolOf(programs(data))
-		if tool == "" {
-			continue
+		announce(shell.Proc.P_pid, shell.Eproc.Tdev)
+		if shell.Eproc.Tpgid == shell.Eproc.Pgid {
+			continue // at its prompt
 		}
-		if _, rest, ok := bytes.Cut(data, []byte("\x00"+tabMark+"=")); ok {
-			mark, _, _ := bytes.Cut(rest, []byte{0})
-			// The program the user ran leads its group. The others are those
-			// it runs, as the servers of an AI tool, or of one pipeline.
-			if _, ok := found[string(mark)]; !ok || p.Proc.P_pid == p.Eproc.Pgid {
-				found[string(mark)] = tool
-			}
+		if tool := foreground(shell.Eproc.Tdev); tool != "" {
+			found[shell.Eproc.Tdev] = tool
 		}
 	}
 	return found
 }
 
-// programs returns the names that the program of data may go by, which is
-// what kern.procargs2 gives: the number of arguments, the path of the
-// executable, the arguments and the environment. An interpreter goes by
-// its script's too.
+// foreground returns the program in the foreground of the terminal dev, ""
+// for none that Relay knows: the one that leads its group, which the user
+// ran. The others are what that runs, as the servers of an AI tool: one
+// counts only when the leader is unknown, or starts an AI tool, as npx.
+func foreground(dev int32) string {
+	// All of the terminal's, as some run as root: top does.
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.tty", int(dev))
+	if err != nil {
+		return ""
+	}
+	leader, other := "", ""
+	for _, p := range procs {
+		if p.Eproc.Tpgid != p.Eproc.Pgid {
+			continue
+		}
+		names := []string{unix.ByteSliceToString(p.Proc.P_comm[:])}
+		if data, err := unix.SysctlRaw("kern.procargs2", int(p.Proc.P_pid)); err == nil {
+			names = programs(data)
+		}
+		tool := toolOf(names)
+		switch {
+		case p.Proc.P_pid == p.Eproc.Pgid:
+			leader = tool
+		case other == "" || isAI(tool) && !isAI(other):
+			other = tool
+		}
+	}
+	if leader == "" || isAI(other) && !isAI(leader) {
+		return other
+	}
+	return leader
+}
+
+// programs returns the names that the program of data may go by, the most
+// telling first. data is what kern.procargs2 gives: the number of arguments,
+// the path of the executable, the arguments and the environment. An
+// interpreter goes by its script's first.
 func programs(data []byte) []string {
 	if len(data) < 4 {
 		return nil
 	}
 	argc := int(binary.LittleEndian.Uint32(data))
 	path, rest, _ := bytes.Cut(data[4:], []byte{0})
-	names := []string{filepath.Base(string(path))}
+	base := filepath.Base(string(path))
 	args := strings.Split(string(bytes.TrimLeft(rest, "\x00")), "\x00")
 	args = args[:min(max(argc, 0), len(args))]
-	if len(args) == 0 {
-		return names
-	}
-	names = append(names, filepath.Base(args[0]))
-	switch base := names[0]; {
-	case base == "node", base == "bun", base == "deno", base == "sh", base == "bash", strings.HasPrefix(strings.ToLower(base), "python"):
-		for _, arg := range args[1:] {
-			if !strings.HasPrefix(arg, "-") {
-				name := filepath.Base(arg)
-				names = append(names, strings.TrimSuffix(name, filepath.Ext(name)))
-				break
+	var names []string
+	if len(args) > 0 {
+		switch interpreter, _ := versionless(strings.ToLower(base)); interpreter {
+		case "node", "bun", "deno", "sh", "bash", "zsh", "python", "ruby", "perl":
+			for _, arg := range args[1:] {
+				if arg != "" && !strings.HasPrefix(arg, "-") {
+					name := filepath.Base(arg)
+					names = append(names, strings.TrimSuffix(name, filepath.Ext(name)))
+					break
+				}
 			}
 		}
+		// A program may write a title over them, as "npm exec name".
+		if words := strings.Fields(args[0]); len(words) > 0 {
+			names = append(names, filepath.Base(words[0]))
+		}
 	}
-	return names
+	return append(names, base)
 }
 
-// toolOf returns the AI tool that goes by one of names, "" for none. The
-// disk of a Mac tells no case apart: "Claude" runs claude.
+// versionless returns name without the version it ends in, and whether it
+// had one.
+func versionless(name string) (string, bool) {
+	short := strings.TrimRight(name, "0123456789.")
+	return short, short != "" && short != name
+}
+
+// toolOf returns the program that goes by the first of names that Relay
+// knows, "" for none. The disk of a Mac tells no case apart: "Claude" runs
+// claude.
 func toolOf(names []string) string {
-	for _, t := range aiTools {
-		if slices.ContainsFunc(t.commands, func(c string) bool {
-			return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, c) })
-		}) && t.configured() {
-			return t.name
+	for _, name := range names {
+		if tool := toolByCommand(name); tool != "" {
+			return tool
+		}
+		if short, ok := versionless(name); ok {
+			if tool := toolByCommand(short); tool != "" {
+				return tool
+			}
 		}
 	}
 	return ""
 }
 
-// watchTools keeps the tools of the window's tabs until done closes.
+func toolByCommand(name string) string {
+	for _, known := range [][]aiTool{aiTools, terminalPrograms} {
+		for _, t := range known {
+			if slices.ContainsFunc(t.commands, func(c string) bool { return strings.EqualFold(name, c) }) && t.configured() {
+				return t.name
+			}
+		}
+	}
+	return ""
+}
+
+// watchTools keeps the programs of the window's tabs until done closes.
 func (w *window) watchTools(done <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var last map[int32]string
 	for {
 		select {
 		case <-tick.C:
 			found := runningTools()
+			before := last
+			last = found
 			w.c.Post(func() {
 				for _, t := range w.tabs.Peek() {
-					if t.tool.Peek() != found[t.mark] {
-						t.tool.Set(found[t.mark])
+					tool := found[t.tty]
+					// Those that are over at once, as git status, leave the
+					// tab as it is. An AI tool is there to stay.
+					if t.tty == 0 || tool != "" && !isAI(tool) && before[t.tty] != tool {
+						tool = ""
+					}
+					if t.tool.Peek() != tool {
+						t.tool.Set(tool)
 					}
 				}
 			})
