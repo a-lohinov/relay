@@ -56,6 +56,10 @@ const (
 type Values struct {
 	// OpenAtLogin starts Relay as the user logs in.
 	OpenAtLogin bool
+	// RestoreTabs brings the tabs of the last launch back.
+	RestoreTabs bool
+	// AutoUpdate checks for new versions in the background.
+	AutoUpdate bool
 	// TabAtLaunch opens a tab in new windows, rather than the start screen.
 	TabAtLaunch bool
 	// Folder is where new tabs start, and CustomFolder the folder of
@@ -127,6 +131,13 @@ type Tool struct {
 	Logo   string
 }
 
+// Library is one that Relay is built with, and the text of its license.
+type Library struct {
+	Name    string
+	License string
+	Text    string
+}
+
 // Info is what the window shows that the user does not change.
 type Info struct {
 	Version     string
@@ -139,6 +150,8 @@ type Info struct {
 	Shortcuts  []Shortcut
 	// Tools are the AI tools installed.
 	Tools []Tool
+	// Libraries are those Relay is built with.
+	Libraries []Library
 	// Defaults are the values that Restore Defaults sets.
 	Defaults Values
 }

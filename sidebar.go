@@ -41,8 +41,13 @@ var (
 // iconButton makes the design's Icon Button, whose tooltip has its label and
 // keys.
 func (w *window) iconButton(icon *ui.SVG, label func() string, keys string, onClick func()) {
+	w.changingButton(func() *ui.SVG { return icon }, label, keys, onClick)
+}
+
+// changingButton is iconButton with an icon that changes.
+func (w *window) changingButton(icon func() *ui.SVG, label func() string, keys string, onClick func()) {
 	b := ui.ButtonBase().Label(label).KeepFocus().Style(iconButton, s.Dynamic(func() s.Attr { return idle(w.look()) })).
-		OnClick(onClick).Children(func() { ui.Icon(icon).Style(icon16) })
+		OnClick(onClick).Children(func() { drawIcon(icon, 16) })
 	tooltip(b, label, keys)
 }
 
@@ -159,9 +164,7 @@ func (w *window) nameField(label, now string, renaming *ui.Signal[bool], row s.A
 	}
 	finish := func(kept bool) {
 		done(kept)
-		if w.terminal.Valid() {
-			w.terminal.Focus()
-		}
+		w.focusTerminal()
 	}
 	field := ui.TextInputBase(name).OnSubmit(func() { finish(true) }).OnTextKey(func(k ui.TextKey) bool {
 		if k.Key != ui.KeyEscape {

@@ -188,7 +188,7 @@ func (w *window) closeTabsOf(g *group) {
 	tabs := tabsIn(w.tabs.Peek(), g)
 	busy := 0
 	for _, t := range tabs {
-		if t.running.Peek() {
+		if len(t.busy()) > 0 {
 			busy++
 		}
 	}
@@ -350,7 +350,7 @@ func (w *window) tabMenu(m *ui.Menu, t *tab) {
 	} else {
 		m.Item("Mark as Unread").OnClick(func() { t.unread.Set(true) })
 	}
-	m.Item("Copy Path").OnClick(func() { copyPath(t.dir.Peek()) })
+	m.Item("Copy Path").OnClick(func() { copyPath(t.dir()) })
 	m.Separator()
 	m.Item("Move Tab Up").Disabled(w.beside(t, -1) == nil).OnClick(func() { w.shiftTab(t, -1) })
 	m.Item("Move Tab Down").Disabled(w.beside(t, 1) == nil).OnClick(func() { w.shiftTab(t, 1) })

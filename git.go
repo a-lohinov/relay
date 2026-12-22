@@ -85,14 +85,14 @@ func gitWorktrees(dir string) []worktree {
 	return out
 }
 
-// refreshBranch reads the branch of t's folder again.
-func (w *window) refreshBranch(t *tab) {
-	dir := t.dir.Peek()
+// refreshBranch reads the branch of p's folder again.
+func (w *window) refreshBranch(p *pane) {
+	dir := p.dir.Peek()
 	go func() {
 		branch := gitBranch(dir)
 		w.c.Post(func() {
-			if t.dir.Peek() == dir {
-				t.branch.Set(branch)
+			if p.dir.Peek() == dir {
+				p.branch.Set(branch)
 			}
 		})
 	}()

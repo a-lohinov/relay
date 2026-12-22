@@ -35,9 +35,9 @@ func isAI(name string) bool {
 	return slices.ContainsFunc(aiTools, func(t aiTool) bool { return t.name == name })
 }
 
-// icon is the logo of the program that runs in t, or the terminal's icon.
-func (t *tab) icon() *ui.SVG {
-	if tool := toolNamed(t.tool.Get()); tool != nil {
+// icon is the logo of the program that runs in p, or the terminal's icon.
+func (p *pane) icon() *ui.SVG {
+	if tool := toolNamed(p.tool.Get()); tool != nil {
 		return tool.icon()
 	}
 	return terminalIcon
@@ -140,6 +140,9 @@ func programs(data []byte) []string {
 		switch interpreter, _ := versionless(strings.ToLower(base)); interpreter {
 		case "node", "bun", "deno", "sh", "bash", "zsh", "python", "ruby", "perl":
 			for _, arg := range args[1:] {
+				if arg == "-c" || arg == "-e" || arg == "-p" {
+					break // code follows, not a script
+				}
 				if arg != "" && !strings.HasPrefix(arg, "-") {
 					name := filepath.Base(arg)
 					names = append(names, strings.TrimSuffix(name, filepath.Ext(name)))
@@ -190,32 +193,57 @@ func toolByCommand(name string) string {
 	return ""
 }
 
-// watchTools keeps the programs of the window's tabs until done closes.
+// briefly is how long a program runs before it shows, unless it is there to
+// stay: those that are over at once, as git status, leave the tab as it is.
+const briefly = 400 * time.Millisecond
+
+// lookIn has watchTools look what runs after each of the times.
+func (w *window) lookIn(after ...time.Duration) {
+	for _, d := range after {
+		time.AfterFunc(d, func() {
+			select {
+			case w.looks <- struct{}{}:
+			default: // it is about to
+			}
+		})
+	}
+}
+
+// watchTools keeps the programs of the window's panes until done closes.
+// Shells tell as commands start and end; it looks every second as well, for
+// those that don't, and for what programs start.
 func (w *window) watchTools(done <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	var last map[int32]string
 	for {
 		select {
 		case <-tick.C:
-			found := runningTools()
-			before := last
-			last = found
-			w.c.Post(func() {
-				for _, t := range w.tabs.Peek() {
-					tool := found[t.tty]
-					// Those that are over at once, as git status, leave the
-					// tab as it is. An AI tool is there to stay.
-					if t.tty == 0 || tool != "" && !isAI(tool) && before[t.tty] != tool {
-						tool = ""
-					}
-					if t.tool.Peek() != tool {
-						t.tool.Set(tool)
-					}
-				}
-			})
+		case <-w.looks:
 		case <-done:
 			return
 		}
+		found, at := runningTools(), time.Now()
+		w.c.Post(func() {
+			for _, t := range w.tabs.Peek() {
+				for _, p := range t.panes() {
+					if p.tty != 0 {
+						p.runs(found[p.tty], at)
+					}
+				}
+			}
+		})
+	}
+}
+
+// runs takes the program found in p at a time, "" for none.
+func (p *pane) runs(name string, at time.Time) {
+	if p.found != name {
+		p.found, p.foundAt = name, at
+	}
+	if name != "" && !isAI(name) && !toolNamed(name).stays && at.Sub(p.foundAt) < briefly {
+		name = ""
+	}
+	if p.tool.Peek() != name {
+		p.tool.Set(name)
 	}
 }

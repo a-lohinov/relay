@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -43,22 +44,33 @@ func (w *window) actions() []action {
 		add("Rename Tab", "", terminalIcon, func() { w.startRenaming(t) })
 		add(pinLabel(t), "", pinIcon, func() { w.pin(t) })
 		add(muteLabel(t), "", terminalIcon, func() { t.muted.Set(!t.muted.Peek()) })
-		add("Copy Path", "", folderIcon, func() { copyPath(t.dir.Peek()) })
-		add("Show in Finder", "", folderIcon, func() { showInFinder(t.dir.Peek()) })
-		add("Clear Screen", "⌘K", terminalIcon, func() { t.term.ClearScreen() })
-		add("Close Tab", "⌘W", closeIcon, func() { w.requestClose(t.id) })
+		add("Copy Path", "", folderIcon, func() { copyPath(t.dir()) })
+		add("Show in Finder", "", folderIcon, func() { showInFinder(t.dir()) })
+		add("Clear Screen", "⌘K", terminalIcon, func() { t.focus.Peek().term.ClearScreen() })
+		pane := t.focus.Peek()
+		add("Find…", "⌘F", searchIcon, func() { w.startFind(pane) })
+		add("Split Right", "⌘D", splitRightIcon, func() { w.splitPane(pane, false) })
+		add("Split Down", "⇧⌘D", splitDownIcon, func() { w.splitPane(pane, true) })
+		if len(t.panes()) > 1 {
+			add(zoomLabel(t.zoomed.Peek()), "⇧⌘↩", zoomIcon, t.zoomPane)
+			add("Close Pane", "⌘W", closeIcon, func() { w.requestClosePane(pane) })
+		}
+		add("Close Tab", "⌥⌘W", closeIcon, func() { w.requestClose(t.id) })
 	}
 	add(sidebarLabel(w.sidebar.Peek()), "⌘\\", sidebarIcon, w.toggleSidebar)
+	add("Check for Updates…", "", searchIcon, updater.CheckForUpdates)
 	add("Settings…", "⌘,", searchIcon, showSettings)
 	add("Keyboard Shortcuts", "", searchIcon, func() { showSettingsPage("Shortcuts") })
-	out[len(out)-1].icon, out[len(out)-2].icon = settingsIcon, settingsIcon
+	for i := range 3 {
+		out[len(out)-1-i].icon = settingsIcon
+	}
 	for i, t := range w.ordered() {
 		keys := ""
 		if i < 8 {
 			keys = fmt.Sprint("⌘", i+1)
 		}
 		out = append(out, action{
-			id: "tab-" + t.id, title: "Go to " + t.name(), detail: t.group.name.Peek() + " · " + shortPath(t.dir.Peek()),
+			id: "tab-" + t.id, title: "Go to " + t.name(), detail: t.group.name.Peek() + " · " + shortPath(t.dir()),
 			keys: keys, icon: t.icon(), run: func() { w.show(t) },
 		})
 	}

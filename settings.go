@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 
 	"relay/modules/display"
@@ -28,7 +29,9 @@ const (
 
 // defaults are the settings until the user changes them.
 var defaults = settings.Values{
+	RestoreTabs:   true,
 	TabAtLaunch:   true,
+	AutoUpdate:    true,
 	Folder:        settings.FolderHome,
 	ConfirmClose:  true,
 	Appearance:    settings.AppearanceSystem,
@@ -67,6 +70,7 @@ func loadSettings() settings.Values {
 	v.ScrollbackMB = min(max(v.ScrollbackMB, 1), 1000)
 	// The user may have changed it in System Settings.
 	v.OpenAtLogin = mygo.App.OpenAtLogin()
+	v.AutoUpdate = updater.AutomaticChecks()
 	return v
 }
 
@@ -84,6 +88,9 @@ func applySettings(v settings.Values) {
 			go showError("Relay can’t change its login item", err)
 			defer showSettings()
 		}
+	}
+	if v.AutoUpdate != old.AutoUpdate {
+		updater.SetAutomaticChecks(v.AutoUpdate)
 	}
 	if v.ClaudeLimits != old.ClaudeLimits {
 		if err := connectClaude(v.ClaudeLimits); err != nil {
@@ -108,7 +115,9 @@ func applySettings(v settings.Values) {
 		win.Update(func() {
 			w.prefs.Set(v)
 			for _, t := range w.tabs.Peek() {
-				t.apply(v, old)
+				for _, p := range t.panes() {
+					p.apply(v, old)
+				}
 			}
 		})
 	}
@@ -117,25 +126,25 @@ func applySettings(v settings.Values) {
 // apply changes what of v differs from old in a running terminal. The
 // shell, the scrollback, Option as Alt and the clipboard are chosen as a
 // terminal starts: those of new tabs.
-func (t *tab) apply(v, old settings.Values) {
+func (p *pane) apply(v, old settings.Values) {
 	if v.LightTheme != old.LightTheme || v.DarkTheme != old.DarkTheme {
-		t.term.SetTheme(themes(v))
+		p.term.SetTheme(themes(v))
 	}
-	if f := t.font(v); v.FontFamily != old.FontFamily || v.FontSize != old.FontSize ||
+	if f := p.font(v); v.FontFamily != old.FontFamily || v.FontSize != old.FontSize ||
 		v.LineHeight != old.LineHeight || v.ThickenFont != old.ThickenFont {
-		t.term.SetFont(f)
+		p.term.SetFont(f)
 	}
-	if (v.Cursor != old.Cursor || v.CursorBlink != old.CursorBlink) && !t.running.Peek() {
+	if (v.Cursor != old.Cursor || v.CursorBlink != old.CursorBlink) && !p.running.Peek() {
 		// As a program asks for it (DECSCUSR); one running has its own.
 		n := map[settings.Cursor]byte{settings.CursorBlock: '1', settings.CursorUnderline: '3', settings.CursorBar: '5'}[v.Cursor]
 		if !v.CursorBlink {
 			n++
 		}
-		t.term.Feed([]byte{0x1b, '[', n, ' ', 'q'})
+		p.term.Feed([]byte{0x1b, '[', n, ' ', 'q'})
 	}
-	t.term.SetScrollMultiplier(scrollSpeed(v))
-	t.term.SetCopyOnSelect(copyOnSelect(v))
-	t.term.SetRightClick(rightClick(v))
+	p.term.SetScrollMultiplier(scrollSpeed(v))
+	p.term.SetCopyOnSelect(copyOnSelect(v))
+	p.term.SetRightClick(rightClick(v))
 }
 
 // terminalOptions are the options that v chooses for a new terminal.
@@ -270,10 +279,11 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 		Engine:     "libghostty",
 		LoginShell: shellName(loginShell()),
 		Defaults:   defaults,
+		Libraries:  settingsLibraries(),
 		Shortcuts: []settings.Shortcut{
 			{Section: "Tabs and Windows", Label: "New Tab", Keys: "⌘T"},
 			{Section: "Tabs and Windows", Label: "New Tab in Group", Keys: "⇧⌘T"},
-			{Section: "Tabs and Windows", Label: "Close Tab", Keys: "⌘W"},
+			{Section: "Tabs and Windows", Label: "Close Tab", Keys: "⌥⌘W"},
 			{Section: "Tabs and Windows", Label: "New Window", Keys: "⌘N"},
 			{Section: "Tabs and Windows", Label: "Close Window", Keys: "⇧⌘W"},
 			{Section: "Tabs and Windows", Label: "Add Project", Keys: "⌘O"},
@@ -283,9 +293,18 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 			{Section: "Tabs and Windows", Label: "Move Tab Down", Keys: "⌃⇧↓"},
 			{Section: "Tabs and Windows", Label: "Go to Tab 1–8", Keys: "⌘1–⌘8"},
 			{Section: "Tabs and Windows", Label: "Go to Last Tab", Keys: "⌘9"},
+			{Section: "Panes", Label: "Split Right", Keys: "⌘D"},
+			{Section: "Panes", Label: "Split Down", Keys: "⇧⌘D"},
+			{Section: "Panes", Label: "Zoom Pane or Show All", Keys: "⇧⌘↩"},
+			{Section: "Panes", Label: "Previous Pane", Keys: "⌘["},
+			{Section: "Panes", Label: "Next Pane", Keys: "⌘]"},
+			{Section: "Panes", Label: "Close Pane, or a Tab with One", Keys: "⌘W"},
 			{Section: "Terminal", Label: "Copy", Keys: "⌘C"},
 			{Section: "Terminal", Label: "Paste", Keys: "⌘V"},
 			{Section: "Terminal", Label: "Select All", Keys: "⌘A"},
+			{Section: "Terminal", Label: "Find", Keys: "⌘F"},
+			{Section: "Terminal", Label: "Find Next", Keys: "⌘G"},
+			{Section: "Terminal", Label: "Find Previous", Keys: "⇧⌘G"},
 			{Section: "Terminal", Label: "Clear Screen", Keys: "⌘K"},
 			{Section: "Terminal", Label: "Scroll Page Up", Keys: "⇧⇞"},
 			{Section: "Terminal", Label: "Scroll Page Down", Keys: "⇧⇟"},

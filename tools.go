@@ -31,6 +31,9 @@ type aiTool struct {
 	// needs is a folder in the home folder that it makes, for a command
 	// that programs of other kinds share its name with.
 	needs string
+	// stays is whether it takes the terminal over until the user leaves it,
+	// as an editor. AI tools do.
+	stays bool
 	// read reads its limits, nil for a tool that leaves them nowhere.
 	read func() (usage, bool)
 }

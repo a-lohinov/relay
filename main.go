@@ -5,13 +5,14 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"
-	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -44,9 +45,13 @@ type window struct {
 	contrast *ui.Signal[bool]
 	// look returns the colors of the components, following the material.
 	look func() look
-	// terminal is the view of the terminal shown.
-	terminal ui.Element
-	next     int
+	next int
+	// looks has watchTools look what runs now.
+	looks chan struct{}
+	// restored is what the window brings back from the last launch, or nil.
+	restored *savedWindow
+	// closed is whether the window closed.
+	closed bool
 	// asking is whether a confirmation is open.
 	asking bool
 	// closing is whether the user confirmed that the window closes.
@@ -66,7 +71,11 @@ type window struct {
 var windows = map[*mygo.Window]*window{}
 
 // newWindow opens a window with the user's projects and one tab.
-func newWindow() *window {
+func newWindow() *window { return openWindow(nil) }
+
+// openWindow is newWindow, with the tabs of the last launch when restored
+// has them.
+func openWindow(restored *savedWindow) *window {
 	word() // rasterized before the window draws, for the empty state
 	hidden := false
 	preferences.Get(sidebarHiddenKey, &hidden)
@@ -84,6 +93,8 @@ func newWindow() *window {
 		sidebar:  ui.NewSignal(!hidden),
 		prefs:    ui.NewSignal(current),
 		contrast: ui.NewSignal(increaseContrast()),
+		looks:    make(chan struct{}, 1),
+		restored: restored,
 	}
 	w.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:         appName,
@@ -117,13 +128,17 @@ func newWindow() *window {
 	w.tip.w = w
 	w.win.OnClosed(func() {
 		close(done)
+		w.closed = true
+		session.close(w)
 		delete(windows, w.win)
 		if front == w {
 			front = nil
 			menuBar.update()
 		}
 		for _, t := range w.tabs.Peek() {
-			t.term.Close()
+			for _, p := range t.panes() {
+				p.term.Close()
+			}
 		}
 	})
 	go w.watchUsage(done)
@@ -156,7 +171,9 @@ func (w *window) closeTab(id string) {
 		return
 	}
 	closed := tabs[i]
-	closed.term.Close()
+	for _, p := range closed.panes() {
+		p.term.Close()
+	}
 	tabs = slices.Delete(tabs, i, i+1)
 	if len(tabs) == 0 {
 		w.selected.Set("")
@@ -245,12 +262,18 @@ func idle(lk look) s.Attr {
 // terminal in a card beside it.
 func (w *window) view() {
 	w.c = ui.Current()
-	for _, p := range loadProjects() {
-		w.addGroup(p.Name, p.Path)
-	}
-	if current.TabAtLaunch {
-		w.newTab(nil)
-	}
+	// Once, as the window opens: a Watch may write signals, a view may not.
+	ui.Watch(func() bool { return true }, func(bool, bool) {
+		if w.restored != nil {
+			w.restore(*w.restored)
+		}
+		for _, p := range loadProjects() {
+			w.addProject(p.Path)
+		}
+		if current.TabAtLaunch && len(w.tabs.Peek()) == 0 {
+			w.newTab(nil)
+		}
+	})
 	w.c.SetTooltipStyle(tooltipStyle)
 
 	// Over the material, where the window shows one, the view draws no
@@ -278,15 +301,33 @@ func (w *window) view() {
 	}))
 
 	// The window's title, which the Window menu lists, is its tab's.
+	setTitle := func(title string) {
+		if w.win != nil { // none in tests
+			w.win.SetTitle(title)
+		}
+	}
 	ui.Effect(func() {
 		if t := w.find(w.selected.Get()); t != nil {
 			title := t.name()
-			if dir := t.dir.Get(); dir != "" {
+			if dir := t.focus.Get().dir.Get(); dir != "" {
 				title += " — " + shortPath(dir)
 			}
-			w.win.SetTitle(title)
+			setTitle(title)
 		} else {
-			w.win.SetTitle(appName)
+			setTitle(appName)
+		}
+	})
+
+	// The next launch brings the window back as it is.
+	ui.Watch(func() string {
+		if !w.prefs.Get().RestoreTabs {
+			return "{}"
+		}
+		state, _ := json.Marshal(w.saved())
+		return string(state)
+	}, func(state, _ string) {
+		if !w.closed {
+			session.keep(w, state)
 		}
 	})
 
@@ -302,7 +343,7 @@ func (w *window) view() {
 	}, func(id, _ string) {
 		if t := w.find(id); t != nil {
 			t.unread.Set(false)
-			w.refreshBranch(t)
+			w.refreshBranch(t.focus.Peek())
 		}
 	})
 	type shown struct {
@@ -315,9 +356,13 @@ func (w *window) view() {
 	}, func(_, _ shown) { w.refreshUsage() })
 	// The menu bar follows the window in front.
 	ui.Effect(func() {
-		w.selected.Get()
 		w.tabs.Get()
 		w.sidebar.Get()
+		if t := w.find(w.selected.Get()); t != nil {
+			t.layout.Get()
+			t.zoomed.Get()
+			t.focus.Get().find.open.Get()
+		}
 		if active.Get() {
 			front, lastFront = w, w
 		} else if front == w {
@@ -356,7 +401,17 @@ func (w *window) view() {
 								if t := w.find(id); t != nil {
 									drawIcon(t.icon, 16)
 									w.label(t, shortPath)
-									ui.Show(func() bool { return t.branch.Get() != "" }, func() { w.branchView(t) })
+									ui.Show(func() bool { return t.focus.Get().branch.Get() != "" }, func() { w.branchView(t) })
+									ui.Box().Style(s.Grow(1))
+									// Zoom, by the panes it hides.
+									ui.Show(t.split, func() {
+										w.changingButton(func() *ui.SVG {
+											if t.zoomed.Get() {
+												return unzoomIcon
+											}
+											return zoomIcon
+										}, func() string { return zoomLabel(t.zoomed.Get()) }, "⇧⌘↩", t.zoomPane)
+									})
 								}
 							})
 						})
@@ -366,21 +421,19 @@ func (w *window) view() {
 					ui.DynamicOn(w.selected.Get, func(id string) {
 						t := w.find(id)
 						if t == nil {
-							w.terminal = ui.Element{}
 							w.emptyView()
 							return
 						}
-						// The terminal takes the width it ends with as the
-						// sidebar starts to move, so that its shell sees one
-						// change of size rather than one a frame.
-						w.terminal = terminal.View(t.term).Style(s.Height(s.Fill), s.NoShrink(true), s.Dynamic(func() s.Attr {
+						// The panes take the width they end with as the sidebar
+						// starts to move, so that their shells see one change
+						// of size rather than one a frame.
+						ui.Column().Style(s.Height(s.Fill), s.NoShrink(true), s.Dynamic(func() s.Attr {
 							width := size.Get().Width - 2*cardMargin - 2
 							if w.sidebar.Get() {
 								width -= sidebarWidth
 							}
 							return s.Width(width)
-						}))
-						w.terminal.Focus()
+						})).Children(func() { w.panesView(t) })
 					})
 				})
 				ui.Show(func() bool { return w.selected.Get() != "" && len(w.usage.Get()) > 0 }, w.usageView)
@@ -396,11 +449,11 @@ func (w *window) view() {
 
 // branchView makes the Git branch of t, after its title.
 func (w *window) branchView(t *tab) {
-	ui.Row().Label(func() string { return "Git branch " + t.branch.Get() }).Style(s.Gap(4), s.Margin(0, 0, 0, 8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(240), s.Dynamic(func() s.Attr {
+	ui.Row().Label(func() string { return "Git branch " + t.focus.Get().branch.Get() }).Style(s.Gap(4), s.Margin(0, 0, 0, 8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(240), s.Dynamic(func() s.Attr {
 		return s.TextColor(w.look().tertiary)
 	})).Children(func() {
 		ui.Icon(branchIcon).Style(s.Width(14), s.Height(14), s.NoShrink(true))
-		ui.Text(t.branch).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20))
+		ui.Text(func() string { return t.focus.Get().branch.Get() }).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20))
 	})
 }
 
@@ -423,6 +476,7 @@ func onFocused(win *mygo.Window, fn func(w *window)) {
 var quitting bool
 
 func main() {
+	mygo.Use(updater.Plugin)
 	mygo.App.WhenReady(func() {
 		// The settings the user chose last: by default the system's
 		// appearance and a translucent background.
@@ -434,7 +488,16 @@ func main() {
 		watchContrast()
 		startServices()
 		go programPath() // for the settings not to wait for it
-		newWindow()
+		var last []savedWindow
+		if current.RestoreTabs {
+			last = loadSession()
+		}
+		for i := range last {
+			openWindow(&last[i])
+		}
+		if len(last) == 0 {
+			newWindow()
+		}
 	})
 	// Quitting asks once for all the windows.
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -447,6 +510,7 @@ func main() {
 			}
 		}
 		if n == 0 || quitting || e.SessionEnding || !current.ConfirmClose {
+			session.finish()
 			return
 		}
 		e.PreventDefault()

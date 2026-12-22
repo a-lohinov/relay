@@ -43,6 +43,11 @@ struct RelaySettings: SettingsContainer {
             SettingsSection("Startup") {
                 Toggle("Open Relay at login", isOn: $model.values.openAtLogin)
                     .indexed("Open Relay at login", tags: ["startup", "launch", "login item"])
+                Toggle(isOn: $model.values.restoreTabs) {
+                    Text("Restore tabs from the last time")
+                    Text("Shells start again in the same folders. Running programs and output aren’t restored.")
+                }
+                .indexed("Restore tabs from the last time", tags: ["startup", "launch", "session", "reopen", "panes"])
                 Picker("New windows open with", selection: $model.values.tabAtLaunch) {
                     Text("A New Tab").tag(true)
                     Text("Start Screen").tag(false)
@@ -71,6 +76,13 @@ struct RelaySettings: SettingsContainer {
                 .indexed("Ask before closing running commands", tags: ["confirm", "close", "quit", "process"])
                 Toggle("Close the window with its last tab", isOn: $model.values.closeWithLastTab)
                     .indexed("Close the window with its last tab", tags: ["close", "window", "empty"])
+            }
+            SettingsSection("Updates") {
+                Toggle(isOn: $model.values.autoUpdate) {
+                    Text("Check for updates automatically")
+                    Text("Relay asks GitHub for a new version once a day.")
+                }
+                .indexed("Check for updates automatically", tags: ["version", "release", "upgrade"])
             }
             SettingsSection {
                 Button("Restore Defaults…", role: .destructive) { restoring = true }
@@ -319,6 +331,7 @@ struct RelaySettings: SettingsContainer {
         SettingsPage("Shortcuts", systemImage: "command") {
             PageIntroduction(title: "Shortcuts", summary: "Work with tabs, windows, and text from the keyboard, in any keyboard layout.", symbol: "command")
             SettingsSection("Tabs and Windows") { shortcutRows("Tabs and Windows") }
+            SettingsSection("Panes") { shortcutRows("Panes") }
             SettingsSection("Terminal") { shortcutRows("Terminal") }
             SettingsSection("View") { shortcutRows("View") }
         }
@@ -362,6 +375,10 @@ struct RelaySettings: SettingsContainer {
                     .textSelection(.enabled)
                     .indexed("macOS version", tags: ["system"])
             }
+            SettingsSection("Licenses") {
+                ForEach(model.info.libraries, id: \.self) { LibraryRow(library: $0) }
+                    .indexed("Licenses", tags: ["open source", "acknowledgements", "credits"] + model.info.libraries.map(\.name))
+            }
         }
     }
 
@@ -369,6 +386,26 @@ struct RelaySettings: SettingsContainer {
         let v = ProcessInfo.processInfo.operatingSystemVersion
         return v.patchVersion == 0 ? "\(v.majorVersion).\(v.minorVersion)" : "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
     }()
+}
+
+/// A library, and the text of its license once opened.
+struct LibraryRow: View {
+    let library: Library
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            Text(library.text)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            LabeledContent(library.name, value: library.license)
+                .contentShape(Rectangle())
+                .onTapGesture { open.toggle() }
+        }
+    }
 }
 
 /// A folder and a button choosing another.

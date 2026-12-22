@@ -5,37 +5,24 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"relay/modules/settings"
 )
 
-// tab is a shell running in a terminal, one row of the sidebar.
-//
-// It is named after what runs in it: the shell, as "zsh", or the title a
-// running program gave its terminal. The folder follows the name.
+// tab is one row of the sidebar: a shell running in a terminal, or several
+// side by side in panes. It goes by the pane that has the focus.
 type tab struct {
-	id    string
-	term  *terminal.Terminal
-	shell string
-	// program is the title the running program set, "" for none.
-	program *ui.Signal[string]
-	// running is whether a command runs, as far as the shell tells: zsh does.
-	running *ui.Signal[bool]
-	// tool is the name of the program running in it, of those that Relay
-	// knows, "" for none. tty is the device of its terminal, 0 until known,
-	// which finds it.
-	tool *ui.Signal[string]
-	tty  int32
-	// dir is the shell's folder.
-	dir *ui.Signal[string]
+	id string
+	// layout is how its panes share the room, focus the one with the
+	// keyboard's focus, and zoomed whether that one takes all the room.
+	layout *ui.Signal[*layout]
+	focus  *ui.Signal[*pane]
+	zoomed *ui.Signal[bool]
 	// custom is the name the user gave it, "" for none; renaming shows a
 	// field in place of the name.
 	custom   *ui.Signal[string]
@@ -43,85 +30,24 @@ type tab struct {
 	// pinned keeps it above the others of its group. Muted, it neither
 	// rings nor notifies. unread marks that it did since it was seen.
 	pinned, muted, unread *ui.Signal[bool]
-	// branch is the Git branch of its folder, "" outside of repositories.
-	branch *ui.Signal[string]
 	// group is the group it is in. The window's tabs are set anew
 	// as it changes, which the sidebar follows.
 	group *group
-
-	// The last title and when it came. A shell's prompt may set one, as
-	// "user@host:~", and some set the command's just before it runs.
-	title   string
-	titleAt time.Time
-
-	// zoom is the points its text is larger than the settings have it.
-	zoom float32
 }
 
-// name is the name the user gave the tab, or what runs in it. An AI tool
-// goes by its own name, whatever title it sets.
+// name is the name the user gave the tab, or that of its focused pane.
 func (t *tab) name() string {
 	if name := t.custom.Get(); name != "" {
 		return name
 	}
-	tool := toolNamed(t.tool.Get())
-	if tool != nil && isAI(tool.name) {
-		return tool.shortName()
-	}
-	if p := t.program.Get(); p != "" {
-		return p
-	}
-	if tool != nil {
-		return tool.name
-	}
-	return t.shell
+	return t.focus.Get().name()
 }
 
-// titled takes a title that the terminal got.
-func (t *tab) titled(title string) {
-	if dev, ok := strings.CutPrefix(title, ttyTitle); ok {
-		if n, err := strconv.ParseInt(dev, 10, 32); err == nil && t.tty == 0 {
-			t.tty = int32(n)
-		}
-		return
-	}
-	t.title, t.titleAt = strings.TrimSpace(title), time.Now()
-	// The title of a prompt says what the name and the folder do. Shells
-	// that do not tell when commands run show every title.
-	if t.term.ShellStatus().Phase != terminal.ShellIdle {
-		t.program.Set(t.title)
-	}
-}
+// icon is the icon of the tab's focused pane.
+func (t *tab) icon() *ui.SVG { return t.focus.Get().icon() }
 
-// phase takes what the shell does now.
-func (t *tab) phase(p terminal.ShellPhase) {
-	t.running.Set(p == terminal.ShellRunning)
-	switch {
-	case p == terminal.ShellIdle:
-		t.program.Set("")
-	case p == terminal.ShellRunning && time.Since(t.titleAt) < 150*time.Millisecond:
-		t.program.Set(t.title)
-	}
-}
-
-// zoomBy makes the tab's text n points larger, or as the settings have it
-// for 0.
-func (t *tab) zoomBy(n float32) {
-	size := float32(current.FontSize)
-	if n == 0 {
-		t.zoom = 0
-	} else {
-		t.zoom = min(max(size+t.zoom+n, 8), 48) - size
-	}
-	t.term.SetFont(t.font(current))
-}
-
-// font is the font of v at the tab's zoom.
-func (t *tab) font(v settings.Values) terminal.Font {
-	f := font(v)
-	f.Size = min(max(f.Size+t.zoom, 8), 48)
-	return f
-}
+// dir is the folder of the tab's focused pane, now.
+func (t *tab) dir() string { return t.focus.Peek().dir.Peek() }
 
 // newTab opens a tab after the others of g, or in a group of its own when
 // nil, and shows it. In a project the shell starts in its folder. It runs
@@ -129,7 +55,7 @@ func (t *tab) font(v settings.Values) terminal.Font {
 func (w *window) newTab(g *group) {
 	if g != nil && g.isProject() {
 		dir := g.path
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		if !isFolder(dir) {
 			showError("Relay can’t find the project’s folder", fmt.Errorf("“%s” may have been moved or deleted. Remove the project from the sidebar, then add it again.", shortPath(dir)))
 			return
 		}
@@ -141,60 +67,28 @@ func (w *window) newTab(g *group) {
 
 // newTabAt is newTab with the shell starting in dir.
 func (w *window) newTabAt(g *group, dir string) {
-	w.next++
-	t := &tab{
-		id: fmt.Sprint(w.next), group: g, shell: shellName(loginShell()),
-		program: ui.NewSignal(""), running: ui.NewSignal(false), dir: ui.NewSignal(dir),
-		tool:   ui.NewSignal(""),
-		custom: ui.NewSignal(""), renaming: ui.NewSignal(false), branch: ui.NewSignal(""),
-		pinned: ui.NewSignal(false), muted: ui.NewSignal(false), unread: ui.NewSignal(false),
-	}
-	if current.Shell != "" {
-		t.shell = shellName(current.Shell)
-	}
-	o := terminalOptions(current)
-	o.Dir = dir
-	// The menu's commands, for the keys it does not get: ⌘= is ⌘+ too.
-	o.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
-		if key == ui.KeyEqual && mods&^ui.Shift == ui.Super {
-			t.zoomBy(1)
-			return true
-		}
-		return false
-	}
-	// The callbacks run on a goroutine of the terminal.
-	o.OnTitle = func(title string) { w.c.Post(func() { t.titled(title) }) }
-	o.OnShellStatus = func(st terminal.ShellStatus) {
-		w.c.Post(func() {
-			t.phase(st.Phase)
-			if st.Phase == terminal.ShellIdle { // the command may have changed them
-				w.refreshBranch(t)
-				w.refreshUsage()
-			}
-		})
-	}
-	o.OnDirChange = func(dir string) {
-		w.c.Post(func() {
-			t.dir.Set(dir)
-			w.refreshBranch(t)
-		})
-	}
-	o.OnBell = func() { w.c.Post(func() { w.bell(t) }) }
-	o.OnNotify = func(title, body string) { w.c.Post(func() { w.notify(t, title, body) }) }
-	o.OnExit = func(int) { w.c.Post(func() { w.closeTab(t.id) }) }
-	term, err := terminal.New(o)
-	if err != nil {
-		showError("Relay can’t start "+t.shell, err)
+	t := w.blankTab(g)
+	p := w.newPane(t, dir)
+	if p == nil {
 		return
 	}
-	t.term = term
+	t.layout, t.focus = ui.NewSignal(&layout{pane: p}), ui.NewSignal(p)
 	if g == nil {
 		t.group = w.addGroup(w.randomName(), "")
 	}
 	w.tabs.Set(append(slices.Clone(w.tabs.Peek()), t))
 	t.group.open.Set(true)
-	w.refreshBranch(t)
 	w.selected.Set(t.id)
+}
+
+// blankTab makes a tab without its panes yet.
+func (w *window) blankTab(g *group) *tab {
+	w.next++
+	return &tab{
+		id: fmt.Sprint(w.next), group: g, zoomed: ui.NewSignal(false),
+		custom: ui.NewSignal(""), renaming: ui.NewSignal(false),
+		pinned: ui.NewSignal(false), muted: ui.NewSignal(false), unread: ui.NewSignal(false),
+	}
 }
 
 // newTabFolder is where the settings have new tabs start: the home folder
@@ -205,12 +99,12 @@ func (w *window) newTabFolder() string {
 	switch current.Folder {
 	case settings.FolderCurrent:
 		if t := w.find(w.selected.Peek()); t != nil {
-			dir = t.dir.Peek()
+			dir = t.dir()
 		}
 	case settings.FolderCustom:
 		dir = current.CustomFolder
 	}
-	if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
+	if !isFolder(dir) {
 		return home
 	}
 	return dir
@@ -223,18 +117,23 @@ func (w *window) requestClose(id string) {
 	if t == nil {
 		return
 	}
-	if !current.ConfirmClose || !t.running.Peek() {
+	busy := t.busy()
+	if !current.ConfirmClose || len(busy) == 0 {
 		w.closeTab(id)
 		return
 	}
-	w.confirm("Close this tab?", fmt.Sprintf("“%s” is still running. Closing the tab ends it.", t.name()), "Close Tab", func() { w.closeTab(id) })
+	detail := fmt.Sprintf("“%s” is still running. Closing the tab ends it.", busy[0].name())
+	if len(busy) > 1 {
+		detail = fmt.Sprintf("Commands are still running in %d panes. Closing the tab ends them.", len(busy))
+	}
+	w.confirm("Close this tab?", detail, "Close Tab", func() { w.closeTab(id) })
 }
 
 // busy returns how many of the tabs have a command running.
 func (w *window) busy() int {
 	n := 0
 	for _, t := range w.tabs.Peek() {
-		if t.running.Peek() {
+		if len(t.busy()) > 0 {
 			n++
 		}
 	}
@@ -271,7 +170,9 @@ func stillRunning(n int, what string) string {
 }
 
 // seen is whether the user looks at t.
-func (w *window) seen(t *tab) bool { return w.win.IsFocused() && w.selected.Peek() == t.id }
+func (w *window) seen(t *tab) bool {
+	return w.win != nil && w.win.IsFocused() && w.selected.Peek() == t.id
+}
 
 // startRenaming shows a field in place of t's name in the sidebar.
 func (w *window) startRenaming(t *tab) {
@@ -296,9 +197,10 @@ func (w *window) bell(t *tab) {
 	}
 }
 
-// notify shows a notification a program sent, unless the user is looking
-// at its tab. A click on it shows the tab.
-func (w *window) notify(t *tab, title, body string) {
+// notify shows a notification a program in p sent, unless the user is
+// looking at its tab. A click on it shows the pane.
+func (w *window) notify(p *pane, title, body string) {
+	t := p.tab
 	if t.muted.Peek() || w.seen(t) {
 		return
 	}
@@ -307,7 +209,7 @@ func (w *window) notify(t *tab, title, body string) {
 		return
 	}
 	if title == "" {
-		title = t.name()
+		title = p.name()
 	}
 	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body, Group: t.id})
 	n.OnClick(func() {
@@ -315,11 +217,18 @@ func (w *window) notify(t *tab, title, body string) {
 		w.win.Focus()
 		w.win.Update(func() {
 			if w.find(t.id) != nil {
-				w.selected.Set(t.id)
+				w.show(t)
+				w.focusPane(p)
 			}
 		})
 	})
 	go func() { _ = n.Show() }() // waits for the user's permission at first
+}
+
+// isFolder is whether there is a folder at path.
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // shortPath returns path with the home folder as "~".
@@ -350,7 +259,7 @@ func folderName(path string) string {
 func (w *window) label(t *tab, folder func(path string) string) ui.Element {
 	return ui.Spans(func() []ui.Span {
 		spans := []ui.Span{{Text: t.name()}}
-		if dir := t.dir.Get(); dir != "" && w.prefs.Get().ShowFolder {
+		if dir := t.focus.Get().dir.Get(); dir != "" && w.prefs.Get().ShowFolder {
 			spans = append(spans, ui.Span{Text: " " + folder(dir), Style: s.TextColor(w.look().tertiary)})
 		}
 		return spans
