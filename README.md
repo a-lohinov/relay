@@ -32,9 +32,23 @@ Relay is written in Go with [MyGo](https://mygo.run)'s native UI. The terminal i
   <img alt="The Command Palette listing commands and their shortcuts" src="docs/images/palette-light.png">
 </picture>
 
+## Install
+
+Relay needs macOS 14 or later on Apple silicon. Run this in a terminal:
+
+```bash
+curl -fsSL https://github.com/a-lohinov/relay/releases/latest/download/install.sh | sh
+```
+
+It checks the download's signature and installs Relay in your Applications folder.
+
+You can also download the disk image from the [latest release](https://github.com/a-lohinov/relay/releases/latest). Relay isn't notarized by Apple, so macOS blocks the first launch of a copy downloaded in a browser. To allow it, open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Relay checks for new versions once a day. You can turn this off in **Settings → General**.
+
 ## Build
 
-There are no prebuilt downloads yet. You need:
+You need:
 
 - macOS 14 or later (built and tested on Apple silicon)
 - [Go](https://go.dev/dl/) 1.27.5 or later
