@@ -342,6 +342,10 @@ func (w *window) watchUsage(done <-chan struct{}) {
 	}
 }
 
+// systemGlass is whether macOS draws the glass, which pictures of the window
+// alone lack (see e2e.go).
+var systemGlass = true
+
 // usageView makes the pill over the window's bottom right corner, of the
 // system's Liquid Glass where macOS has it: for each tool a ring with the
 // limit it is nearest to.
@@ -349,7 +353,7 @@ func (w *window) usageView() {
 	const height, inset = 32, cardMargin + 10
 	ui.Row().Label("Usage limits").Style(
 		s.Position(s.Absolute), s.Right(inset), s.Bottom(inset), s.Height(height), s.Radius(height/2), s.Padding(4), s.Gap(4), s.Align(s.Center),
-	).Material(glass.Glass{Native: true}).Children(func() {
+	).Material(glass.Glass{Native: systemGlass}).Children(func() {
 		ui.For(w.usage, func(u usage) string { return fmt.Sprint(u.name, u.at.UnixNano(), u.note) }, w.usageRing)
 	})
 }

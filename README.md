@@ -62,7 +62,7 @@ Press <kbd>⌘P</kbd> to find any command, session, or project.
 <td width="58%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/palette-dark.png">
-  <img src="docs/images/palette-light.png" alt="The Command Palette listing commands and their shortcuts">
+  <img src="docs/images/palette-light.png" alt="The Command Palette listing open sessions and commands with their shortcuts">
 </picture>
 </td>
 </tr>

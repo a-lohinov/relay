@@ -7,7 +7,7 @@ disable-model-invocation: true
 # README screenshots
 
 `capture.sh` builds Relay with its automation plugin and runs that copy with a
-home folder of its own, so the user's settings, tabs and projects never show.
+home folder of its own, so the user's settings, sessions and projects never show.
 It takes six pictures of 2000×1240 pixels into `build/screenshots`: `window`,
 `palette` and `panes`, each `-light` and `-dark`.
 

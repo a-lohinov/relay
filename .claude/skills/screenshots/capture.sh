@@ -171,7 +171,7 @@ write(f"{data}/preferences.json", {
     "settings": {"Appearance": mode, "Translucent": False, "AutoUpdate": False, "ClaudeLimits": True, "HiddenTools": "\n".join(hidden)},
     "projects": [{"path": project, "name": "daily-gift", "color": "Orange"}],
     "session": [{"groups": [
-        {"name": "", "tabs": [tab(home)]},
+        {"name": "quiet-harbor", "tabs": [tab(home)]},
         {"name": "daily-gift", "path": project, "tabs": [tab(project), tab(project), tab(project, shown=True)]},
     ]}],
 })
