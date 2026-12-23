@@ -10,7 +10,6 @@ Vertical sessions, projects, and split panes, powered by Ghostty's engine.
 
 <p>
   <a href="https://github.com/a-lohinov/relay/releases/latest"><img src="https://img.shields.io/github/v/release/a-lohinov/relay?label=release&color=7A3DFF" alt="Latest release" /></a>
-  <a href="https://github.com/a-lohinov/relay/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/a-lohinov/relay/test.yml?branch=main&label=tests" alt="Test status" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-7A3DFF" alt="macOS 14 or later" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7A3DFF" alt="License: MIT" /></a>
 </p>

@@ -18,8 +18,10 @@ Builds `build/test/Relay Test.app` from the working tree, uncommitted changes in
 
 ## Release
 
-1. Set `version` in `mygo.json` and add a section for it to `CHANGELOG.md`.
-2. Push a tag of that version, such as `v0.1.0`. The Release workflow builds Relay and uploads it to a draft release.
-3. Publish the draft. Installed copies then offer the update.
+Releases are made on a Mac, without GitHub Actions. Run the checks above before merging a pull request, as nothing runs them on GitHub.
 
-The workflow signs updates with the repository secret `MYGO_UPDATER_PRIVATE_KEY`. If the key is lost, installed copies can no longer update.
+1. Set `version` in `mygo.json`, add a section for it to `CHANGELOG.md`, and push to `main`.
+2. Run `scripts/release.sh --check` to test and build the release without publishing it.
+3. Run `scripts/release.sh`. It tests, builds, and signs Relay, pushes the tag, uploads the files, and publishes the release. Installed copies then offer the update.
+
+You need the [GitHub CLI](https://cli.github.com), signed in, and the key that signs updates, `mygo-update.key`, where `mygo keygen` writes it. Keep a copy of the key somewhere safe and out of the repository: if it is lost, installed copies can no longer update.

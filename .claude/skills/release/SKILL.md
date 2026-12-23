@@ -1,6 +1,6 @@
 ---
 name: release
-description: Prepare and tag a Relay release. Takes the version, such as 0.2.0.
+description: Prepare and publish a Relay release from this Mac. Takes the version, such as 0.2.0.
 argument-hint: "[version]"
 disable-model-invocation: true
 ---
@@ -10,10 +10,10 @@ disable-model-invocation: true
 Version asked for: `$ARGUMENTS`. If it is empty, propose the next one from the
 changes since the last tag, and ask.
 
-A pushed tag starts `.github/workflows/release.yml`, which tests, builds and
-signs Relay and uploads it to a draft release. Installed copies are offered the
-update once the draft is published. Follow the steps in order, and stop at the
-first that fails.
+Relay is released from this Mac with `scripts/release.sh`, without GitHub
+Actions: it tests, builds and signs what is committed, pushes the tag, uploads
+the files and publishes the release, which installed copies are then offered.
+Follow the steps in order, and stop at the first that fails.
 
 ## 1. Check the start
 
@@ -28,31 +28,32 @@ first that fails.
 
 - Set `version` in `mygo.json`.
 - Add `## X.Y.Z` above the last version in `CHANGELOG.md`, exactly so: the
-  workflow finds the release's notes by that line, and without it they are
-  empty. Write what users notice since the last tag, in the file's style, from
+  script finds the release's notes by that line, and stops without it. Write what users notice since the last tag, in the file's style, from
   `git log` and the diff. Leave out refactoring and developer tooling.
 - If the UI changed, say that the screenshots in `docs/images` may be out of
   date.
 
 ## 3. Verify
 
-Run `go tool mygo vet` and `go test -timeout 5m ./...`, as the workflow does.
-Then run `scripts/test-build.sh` for the user to try Relay Test.
+Run `go tool mygo vet` and `go test -timeout 5m ./...`. Then run
+`scripts/test-build.sh` for the user to try Relay Test.
 
 ## 4. Ask, then publish
 
 Show the version, the changelog section, the files to be committed and the test
-results. Ask for a clear yes to commit, tag and push. Only then:
+results. Ask for a clear yes to commit, push and publish. Only then:
 
-1. Commit the files agreed on, by name, as `Release X.Y.Z`.
-2. `git tag -a vX.Y.Z -m "Relay X.Y.Z"`
-3. `git push origin main`, then `git push origin vX.Y.Z`.
+1. Commit the files agreed on, by name, as `Release X.Y.Z`, and
+   `git push origin main`.
+2. Run `scripts/release.sh`. It signs with the user's key: never print, copy or
+   move that key.
 
-Never force a push, and never move or delete a tag that was pushed: a mistake
-gets a new version.
+If it stops halfway, fix the cause and run it again: it goes on with the tag
+that is there. Never force a push, and never move or delete a tag that was
+pushed: a mistake gets a new version.
 
 ## 5. Hand over
 
-Link to https://github.com/a-lohinov/relay/actions and
-https://github.com/a-lohinov/relay/releases. Tell the user to check the draft
-once the workflow ends, and to publish it themselves. Never publish it.
+Check that the release is the latest and has its `.dmg`, archive, `install.sh`,
+`SHA256SUMS` and `update-darwin-arm64.json`. Link to
+https://github.com/a-lohinov/relay/releases.
