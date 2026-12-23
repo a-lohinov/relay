@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2
+## 0.1.1
 
 A polish of the interface.
 
