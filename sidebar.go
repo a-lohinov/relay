@@ -14,21 +14,21 @@ const groupGap = 12
 
 // The styles of the sidebar's rows.
 var (
-	// Sidebar Item: 28 high, round, Secondary text; Hover under the
-	// pointer, Active when chosen, both with Primary text. The border is
-	// for those who ask macOS for more contrast, and there for all, unseen.
+	// Sidebar Item: 32 high, as the Icon Buttons, round, Secondary text;
+	// Hover under the pointer, Active with an outline when chosen, both with
+	// Primary text. The border is there for all, unseen.
 	sidebarItem = s.Of(
-		s.Width(s.Fill), s.Height(28), s.Radius(100), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Padding(3, 3, 3, 7), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
+		s.Width(s.Fill), s.Height(32), s.Radius(100), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Padding(5, 5, 5, 7), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
 		s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20),
 	)
 	// nestedItem sets the content of a group's tabs in from its title.
-	nestedItem = s.Of(sidebarItem, s.Padding(3, 3, 3, 7+8))
-	// Group Item: 24 high, Tertiary text, smaller and heavier than the
+	nestedItem = s.Of(sidebarItem, s.Padding(5, 5, 5, 7+8))
+	// Group Item: 28 high, Tertiary text, smaller and heavier than the
 	// tabs' to read as their heading, on the grid of the Sidebar Item:
 	// its title starts where a tab's icon does, and its buttons end where
 	// a tab's does.
 	groupItem = s.Of(
-		s.Width(s.Fill), s.Height(24), s.Radius(100), s.Padding(2, 4, 2, 8), s.Gap(4), s.Align(s.Center), s.NoShrink(true),
+		s.Width(s.Fill), s.Height(28), s.Radius(100), s.Padding(4, 6, 4, 8), s.Gap(4), s.Align(s.Center), s.NoShrink(true),
 		s.FontSize(12), s.FontWeight(s.Semibold), s.FixedLineHeight(20),
 	)
 	// The buttons of an item take room and show while the pointer is over
@@ -252,11 +252,7 @@ func (w *window) tabItem(t *tab) {
 		if !chosen() {
 			return idle(lk)
 		}
-		outline := s.Transparent
-		if w.contrast.Get() {
-			outline = lk.outline
-		}
-		return s.Of(s.Background(lk.active), s.BorderColor(outline), s.TextColor(lk.primary))
+		return s.Of(s.Background(lk.active), s.BorderColor(lk.outline), s.TextColor(lk.primary))
 	})).OnClick(func() {
 		if w.selected.Peek() == t.id {
 			w.focusTerminal()

@@ -18,10 +18,8 @@ var (
 	// reads at 4.5:1, Apple's minimum, on Canvas and Active alike.
 	colorTertiary = s.LightDark(s.Hex("#656565"), s.Hex("#8f8f8f"))
 	colorHover    = s.LightDark(s.Hex("#f2f2f2"), s.Hex("#1a1a1a")) // Hover
-	colorOutline  = s.LightDark(s.Hex("#d6d6d6"), s.Hex("#3a3a3a")) // the track of rings
-	// Active, #ebebeb and #1f1f1f in the design: a shade further from
-	// Canvas, as what is chosen has no outline.
-	colorActive = s.LightDark(s.Hex("#e6e6e6"), s.Hex("#262626"))
+	colorOutline  = s.LightDark(s.Hex("#d6d6d6"), s.Hex("#3a3a3a")) // of what is Active, and the track of rings
+	colorActive   = s.LightDark(s.Hex("#ebebeb"), s.Hex("#1f1f1f")) // Active
 )
 
 // The same colors over the translucent material: fills tint what shows
