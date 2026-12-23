@@ -209,7 +209,10 @@ func (f *asciiField) leaveTrail(strength float32) {
 	}
 }
 
-// draw paints the field over r, the word in wordBox and little behind the
+// fieldReach is how far around the word the drift shows, in DIPs.
+const fieldReach = 200
+
+// draw paints the field over r, the word in wordBox and nothing behind the
 // text in quiet, both in the window.
 func (f *asciiField) draw(p *ui.Painter, r, wordBox, quiet ui.Rect, ink s.Color) {
 	cols, rows := int(r.W/cellWidth), int(r.H/cellHeight)
@@ -296,8 +299,14 @@ func (f *asciiField) draw(p *ui.Painter, r, wordBox, quiet ui.Rect, ink s.Color)
 				ex, ey := (x-r.X)/r.W*2-1, (y-r.Y)/r.H*2-1
 				edge := smooth((1 - max(abs(ex), abs(ey))) * 3)
 				value := noise*noise*0.75 + glow
-				alpha = min(value*0.42, 0.6) * edge * intro
-				alpha *= 0.1 + 0.9*smooth(outside(x, y, quiet)/56)
+				// It is a halo of the word: faint, and gone well before the
+				// card's edges. The pointer lights it anywhere.
+				near := float32(0)
+				if wordBox.W > 0 {
+					near = 1 - smooth(outside(x, y, wordBox)/fieldReach)
+				}
+				alpha = min(noise*noise*0.14*near+glow*0.42, 0.6) * edge * intro
+				alpha *= smooth(outside(x, y, quiet) / 72)
 				alpha *= 0.35 + 0.65*smooth(outside(x, y, wordBox)/40)
 				// Each cell differs a little, so that the drift is a
 				// texture rather than bands.

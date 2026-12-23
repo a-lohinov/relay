@@ -101,7 +101,7 @@ func TestLayout(t *testing.T) {
 	if order(two) != "ab" || order(three) != "acb" {
 		t.Errorf("split into %s and %s", order(two), order(three))
 	}
-	if w, h := three.room(); w != 2*paneMinWidth+1 || h != 2*paneMinHeight+1 {
+	if w, h := three.room(); w != 2*paneMinWidth+paneGap || h != 2*paneMinHeight+paneGap {
 		t.Errorf("needs %v × %v", w, h)
 	}
 	if l := three.with(b, nil); order(l) != "ac" || !l.vertical {
@@ -116,8 +116,8 @@ func TestLayout(t *testing.T) {
 }
 
 func TestMatching(t *testing.T) {
-	all := []action{{title: "Go to zsh", detail: "calm-reef"}, {title: "New Tab"}, {title: "New Window"}, {title: "Rename Tab"}}
-	for query, want := range map[string]string{"": "Go to zsh,New Tab,New Window,Rename Tab", "new": "New Tab,New Window", "tab": "New Tab,Rename Tab", "reef zsh": "Go to zsh", "x": ""} {
+	all := []action{{title: "Go to zsh", detail: "calm-reef"}, {title: "New Session"}, {title: "New Window"}, {title: "Rename Session"}}
+	for query, want := range map[string]string{"": "Go to zsh,New Session,New Window,Rename Session", "new": "New Session,New Window", "session": "New Session,Rename Session", "reef zsh": "Go to zsh", "x": ""} {
 		var got []string
 		for _, a := range matching(all, query) {
 			got = append(got, a.title)

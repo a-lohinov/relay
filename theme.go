@@ -16,17 +16,21 @@ var (
 	colorSecondary = s.LightDark(s.Hex("#4d4d4d"), s.Hex("#a1a1a1")) // Text and Icons/Secondary
 	// Text and Icons/Tertiary, #7d7d7d in the design: as near to it as
 	// reads at 4.5:1, Apple's minimum, on Canvas and Active alike.
-	colorTertiary = s.LightDark(s.Hex("#696969"), s.Hex("#8a8a8a"))
+	colorTertiary = s.LightDark(s.Hex("#656565"), s.Hex("#8f8f8f"))
 	colorHover    = s.LightDark(s.Hex("#f2f2f2"), s.Hex("#1a1a1a")) // Hover
-	colorOutline  = s.LightDark(s.Hex("#dcdcdc"), s.Hex("#333333")) // of what is Active
-	colorActive   = s.LightDark(s.Hex("#ebebeb"), s.Hex("#1f1f1f")) // Active
+	colorOutline  = s.LightDark(s.Hex("#d6d6d6"), s.Hex("#3a3a3a")) // the track of rings
+	// Active, #ebebeb and #1f1f1f in the design: a shade further from
+	// Canvas, as what is chosen has no outline.
+	colorActive = s.LightDark(s.Hex("#e6e6e6"), s.Hex("#262626"))
 )
 
 // The same colors over the translucent material: fills tint what shows
 // through rather than hide it, as AppKit's sidebars do, and the card of
 // the terminal lets the desktop show, blurred, behind its text.
 var (
-	glassBorder    = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.08))
+	// A little nearer than the design's, whose own is the color that the
+	// sidebar has beside the card: enough to tell the two apart.
+	glassBorder    = s.LightDark(s.RGBA(0, 0, 0, 0.11), s.RGBA(255, 255, 255, 0.13))
 	glassSecondary = s.LightDark(s.RGBA(0, 0, 0, 0.72), s.RGBA(255, 255, 255, 0.7))
 	glassTertiary  = s.LightDark(s.RGBA(0, 0, 0, 0.6), s.RGBA(255, 255, 255, 0.55))
 	glassHover     = s.LightDark(s.RGBA(0, 0, 0, 0.05), s.RGBA(255, 255, 255, 0.06))
@@ -34,23 +38,37 @@ var (
 	glassActive    = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.1))
 )
 
-// The terminal's colors in light and dark windows: the plugin's palettes
-// on the design's background and text. Terminals leave that background to
-// the card they show in, which is translucent or not.
+// The terminal's colors in light and dark windows, on the design's
+// background and text. Each reads at 4.5:1 or more on that background, but
+// for dark windows' black, which programs draw as a background. Terminals
+// leave the background to the card they show in, which is translucent or
+// not.
 var (
 	lightTerminal = func() *terminal.Theme {
 		t := terminal.LightTheme()
 		t.Background, t.Foreground = s.Hex("#ffffff"), s.Hex("#171717")
+		t.Palette = [16]s.Color{
+			s.Hex("#000000"), s.Hex("#c42b2b"), s.Hex("#0a7a35"), s.Hex("#806000"),
+			s.Hex("#0451a5"), s.Hex("#a8059f"), s.Hex("#03748c"), s.Hex("#555555"),
+			s.Hex("#666666"), s.Hex("#d42f2f"), s.Hex("#0f8038"), s.Hex("#876800"),
+			s.Hex("#1a66c9"), s.Hex("#bc05bc"), s.Hex("#067a94"), s.Hex("#737373"),
+		}
 		return t
 	}()
 	darkTerminal = func() *terminal.Theme {
 		t := terminal.DarkTheme()
 		t.Background, t.Foreground = s.Hex("#0a0a0a"), s.Hex("#ededed")
+		t.Palette = [16]s.Color{
+			s.Hex("#000000"), s.Hex("#f05050"), s.Hex("#0dbc79"), s.Hex("#e5e510"),
+			s.Hex("#4a94e8"), s.Hex("#cf5fcf"), s.Hex("#11a8cd"), s.Hex("#e5e5e5"),
+			s.Hex("#858585"), s.Hex("#ff6b6b"), s.Hex("#23d18b"), s.Hex("#f5f543"),
+			s.Hex("#69abf5"), s.Hex("#e085e0"), s.Hex("#29b8db"), s.Hex("#ffffff"),
+		}
 		return t
 	}()
 )
 
-// What is raised over the window, as tooltips and the palette: opaque, for
+// What is raised over the window, as the palette and the find bar: opaque, for
 // its text to read over anything.
 var (
 	raisedColor  = s.LightDark(s.Hex("#ffffff"), s.Hex("#1f1f1f"))

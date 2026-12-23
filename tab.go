@@ -33,6 +33,8 @@ type tab struct {
 	// group is the group it is in. The window's tabs are set anew
 	// as it changes, which the sidebar follows.
 	group *group
+	// row is its row in the sidebar while it shows.
+	row ui.Element
 }
 
 // name is the name the user gave the tab, or that of its focused pane.
@@ -49,8 +51,8 @@ func (t *tab) icon() *ui.SVG { return t.focus.Get().icon() }
 // dir is the folder of the tab's focused pane, now.
 func (t *tab) dir() string { return t.focus.Peek().dir.Peek() }
 
-// newTab opens a tab after the others of g, or in a group of its own when
-// nil, and shows it. In a project the shell starts in its folder. It runs
+// newTab opens a tab after the others of g, or in a group of its own when nil,
+// and shows it. In a project the shell starts in its folder. It runs
 // on the main thread, in the window's view or its handlers.
 func (w *window) newTab(g *group) {
 	if g != nil && g.isProject() {
@@ -59,10 +61,18 @@ func (w *window) newTab(g *group) {
 			showError("Relay can’t find the project’s folder", fmt.Errorf("“%s” may have been moved or deleted. Remove the project from the sidebar, then add it again.", shortPath(dir)))
 			return
 		}
+		usedProject(dir)
 		w.newTabAt(g, dir)
 		return
 	}
 	w.newTabAt(g, w.newTabFolder())
+}
+
+// newHomeTab opens a tab in the user's home folder, wherever the settings
+// have the others start.
+func (w *window) newHomeTab() {
+	home, _ := os.UserHomeDir()
+	w.newTabAt(nil, home)
 }
 
 // newTabAt is newTab with the shell starting in dir.
@@ -122,11 +132,11 @@ func (w *window) requestClose(id string) {
 		w.closeTab(id)
 		return
 	}
-	detail := fmt.Sprintf("“%s” is still running. Closing the tab ends it.", busy[0].name())
+	detail := fmt.Sprintf("“%s” is still running. Closing the session ends it.", busy[0].name())
 	if len(busy) > 1 {
-		detail = fmt.Sprintf("Commands are still running in %d panes. Closing the tab ends them.", len(busy))
+		detail = fmt.Sprintf("Commands are still running in %d panes. Closing the session ends them.", len(busy))
 	}
-	w.confirm("Close this tab?", detail, "Close Tab", func() { w.closeTab(id) })
+	w.confirm("Close this session?", detail, "Close Session", func() { w.closeTab(id) })
 }
 
 // busy returns how many of the tabs have a command running.
@@ -164,9 +174,9 @@ func (w *window) confirm(message, detail, action string, fn func()) {
 // stillRunning says that n tabs have commands running, which what ends.
 func stillRunning(n int, what string) string {
 	if n == 1 {
-		return "A command is still running in 1 tab. " + what + " ends it."
+		return "A command is still running in 1 session. " + what + " ends it."
 	}
-	return fmt.Sprintf("Commands are still running in %d tabs. %s ends them.", n, what)
+	return fmt.Sprintf("Commands are still running in %d sessions. %s ends them.", n, what)
 }
 
 // seen is whether the user looks at t.
@@ -176,7 +186,7 @@ func (w *window) seen(t *tab) bool {
 
 // startRenaming shows a field in place of t's name in the sidebar.
 func (w *window) startRenaming(t *tab) {
-	w.sidebar.Set(true)
+	w.setSidebar(true)
 	t.group.open.Set(true)
 	t.renaming.Set(true)
 }
@@ -254,13 +264,13 @@ func folderName(path string) string {
 	return filepath.Base(path)
 }
 
-// label makes the text of a tab's name with its folder, as folder writes
-// it, dimmed after it: "zsh ~".
-func (w *window) label(t *tab, folder func(path string) string) ui.Element {
+// label makes the text of the name of a tab or a pane with its folder, as
+// folder writes it, dimmed and lighter after it: "zsh ~".
+func (w *window) label(name, dir func() string, folder func(path string) string) ui.Element {
 	return ui.Spans(func() []ui.Span {
-		spans := []ui.Span{{Text: t.name()}}
-		if dir := t.focus.Get().dir.Get(); dir != "" && w.prefs.Get().ShowFolder {
-			spans = append(spans, ui.Span{Text: " " + folder(dir), Style: s.TextColor(w.look().tertiary)})
+		spans := []ui.Span{{Text: name()}}
+		if dir := dir(); dir != "" && w.prefs.Get().ShowFolder {
+			spans = append(spans, ui.Span{Text: " " + folder(dir), Style: s.Of(s.FontWeight(s.Regular), s.TextColor(w.look().tertiary))})
 		}
 		return spans
 	}).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20))

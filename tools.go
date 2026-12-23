@@ -176,7 +176,7 @@ func shellPath() string {
 	return ""
 }
 
-// hidden is whether v keeps the tool of name out of the bar.
+// hidden is whether v keeps the tool of name out of the header.
 func hidden(v settings.Values, name string) bool {
 	return slices.Contains(strings.Split(v.HiddenTools, "\n"), name)
 }
@@ -185,7 +185,7 @@ func hidden(v settings.Values, name string) bool {
 func settingsTools() []settings.Tool {
 	var out []settings.Tool
 	for _, t := range installedTools() {
-		detail := "Doesn’t share its limits with other apps."
+		detail := "" // most leave their limits nowhere
 		switch t.name {
 		case "Claude Code":
 			detail = "Shares its limits once you turn that on below."

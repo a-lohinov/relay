@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -342,62 +342,42 @@ func (w *window) watchUsage(done <-chan struct{}) {
 	}
 }
 
-// usageHeight is the height of the bar under the terminal of the AI tools.
-// They have a bar of their own, as programs draw to the terminal's corner.
-const usageHeight = 40
-
-// usageView makes the bar: for each tool a ring with the limit it is nearest to.
+// usageView makes the pill over the window's bottom right corner, of the
+// system's Liquid Glass where macOS has it: for each tool a ring with the
+// limit it is nearest to.
 func (w *window) usageView() {
-	ui.Row().Style(s.Width(s.Fill), s.Height(usageHeight), s.Padding(0, 8, 8, 8), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		ui.Row().Style(s.Height(32), s.Padding(0, 4, 0, 4), s.Gap(4), s.Radius(100), s.Align(s.Center), s.BorderWidth(1), s.Dynamic(func() s.Attr {
-			return s.Of(s.Background(w.look().hover), s.BorderColor(w.look().border))
-		})).Children(func() {
-			ui.For(w.usage, func(u usage) string { return fmt.Sprint(u.name, u.at.UnixNano(), u.note) }, w.usageRing)
-		})
+	const height, inset = 32, cardMargin + 10
+	ui.Row().Label("Usage limits").Style(
+		s.Position(s.Absolute), s.Right(inset), s.Bottom(inset), s.Height(height), s.Radius(height/2), s.Padding(4), s.Gap(4), s.Align(s.Center),
+	).Material(glass.Glass{Native: true}).Children(func() {
+		ui.For(w.usage, func(u usage) string { return fmt.Sprint(u.name, u.at.UnixNano(), u.note) }, w.usageRing)
 	})
 }
 
+// usageNear is the percent used from which a limit is near: its ring takes a
+// color, and says the number.
+const usageNear = 80
+
 // usageRing makes the ring of u. A click opens its settings.
 func (w *window) usageRing(u usage) {
-	var b ui.Element
-	b = ui.ButtonBase().KeepFocus().Label(func() string { return u.name + ". " + strings.Join(u.lines(time.Now()), ". ") }).
-		Style(s.Width(24), s.Height(24), s.Radius(100), s.Align(s.Center), s.Justify(s.Center), s.Dynamic(func() s.Attr { return s.TextColor(w.look().primary) })).
-		OnClick(func() {
-			w.tip.hide()
-			showSettingsPage("AI Tools")
-		}).
-		OnHover(func(in bool) {
-			if in {
-				w.tip.over(b, u)
-			} else {
-				w.tip.hide()
-			}
-		}).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			if len(u.limits) == 0 {
-				return
-			}
-			lk := w.look()
-			cx, cy, radius := r.X+r.W/2, r.Y+r.H/2, r.W/2-2
-			var track ui.Path
-			track.Circle(cx, cy, radius)
-			p.StrokePath(&track, 2, lk.outline)
-			if used := u.fullest(time.Now()); used > 0 {
-				var arc ui.Path
-				n := max(int(used/100*48), 1)
-				for i := range n + 1 {
-					a := -math.Pi/2 + 2*math.Pi*used/100*float64(i)/float64(n)
-					x, y := cx+radius*float32(math.Cos(a)), cy+radius*float32(math.Sin(a))
-					if i == 0 {
-						arc.MoveTo(x, y)
-					} else {
-						arc.LineTo(x, y)
-					}
+	used := func() float64 { return u.fullest(time.Now()) }
+	b := ui.ButtonBase().KeepFocus().Label(func() string { return u.name + ". " + strings.Join(u.lines(time.Now()), ". ") }).
+		Style(s.Height(24), s.Gap(4), s.Radius(100), s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true), s.Dynamic(func() s.Attr {
+			return s.Of(s.TextColor(w.look().primary), s.Hover(s.Background(w.look().hover)))
+		})).
+		OnClick(func() { showSettingsPage("AI Tools") }).
+		Children(func() {
+			ui.Row().Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+				if len(u.limits) > 0 {
+					lk := w.look()
+					drawRing(p, r, 2, 0, used()/100, lk.outline, usageColor(used(), lk.primary))
 				}
-				p.StrokePath(&arc, 2, usageColor(used, lk.primary))
+			}).Children(func() { drawIcon(func() *ui.SVG { return u.icon }, 14) })
+			if n := used(); n >= usageNear {
+				ui.Text(fmt.Sprintf("%.0f%%", n)).Style(s.Margin(0, 8, 0, 0), s.SingleLine(true), s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(16), s.FontFeatures("tnum"))
 			}
-		}).Children(func() { drawIcon(func() *ui.SVG { return u.icon }, 14) })
-	ui.OnCleanup(w.tip.hide)
+		})
+	w.hint(b, func() string { return u.name + "\n" + strings.Join(u.lines(time.Now()), "\n") })
 }
 
 // fullest returns the percent used of the limit that u is nearest to.
@@ -414,7 +394,7 @@ func usageColor(used float64, usual s.Color) s.Color {
 	switch {
 	case used >= 95:
 		return s.LightDark(s.Hex("#d92d20"), s.Hex("#ff5c50"))
-	case used >= 80:
+	case used >= usageNear:
 		return s.LightDark(s.Hex("#c77700"), s.Hex("#ffb340"))
 	}
 	return usual

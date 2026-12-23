@@ -21,13 +21,24 @@ import (
 
 const (
 	appName      = "Relay"
-	sidebarWidth = 240
-	headerHeight = 48
-	cardMargin   = 4
+	footerHeight = 48
+	// The cards are cardMargin from the window's edges and from each other.
+	cardMargin = 6
+	// The header of a card has its buttons, 32 high, headerInset from the
+	// card's edges. headerMiddle is how far down the window their middle is,
+	// which that of the window's buttons and of those beside them is too.
+	headerInset  = 6
+	cardHeader   = headerInset + 32 + headerInset
+	headerMiddle = cardMargin + 1 + cardHeader/2
+	// What the sidebar holds is sidebarInset from its edges.
+	sidebarInset = 12
 	// A window less wide has no room for the sidebar.
 	foldWidth = 680
-	// The two Icon Buttons beside the window's own.
-	actionsGap   = 6
+	// The two Icon Buttons beside the window's own. Without the sidebar all
+	// that is in a row there is as far apart: iconGap from one icon to the
+	// next, of which a button has 8 on each side.
+	actionsGap   = 2
+	iconGap      = 8 + actionsGap + 8
 	actionsWidth = 2*32 + actionsGap
 )
 
@@ -39,6 +50,15 @@ type window struct {
 	groups   *ui.Signal[[]*group]
 	selected *ui.Signal[string]
 	sidebar  *ui.Signal[bool]
+	// sidebarWidth is how wide the user has the sidebar. resizing is whether
+	// its edge follows the pointer, and dragging whether the pointer holds it.
+	sidebarWidth       *ui.Signal[float32]
+	resizing, dragging *ui.Signal[bool]
+	// sliding is whether the sidebar comes or goes, for the slides-th time.
+	sliding *ui.Signal[bool]
+	slides  int
+	// vibrant is whether the window shows the translucent material.
+	vibrant ui.Reader[bool]
 	// prefs is the settings, for the view to follow.
 	prefs *ui.Signal[settings.Values]
 	// contrast is whether the user asks macOS for more of it.
@@ -61,9 +81,11 @@ type window struct {
 	folded bool
 	// palette is whether the Command Palette is open.
 	palette *ui.Signal[bool]
+	// section is the only one of the palette's that it opens with, "" for all.
+	section string
 	// usage is the limits of the AI tools.
 	usage *ui.Signal[[]usage]
-	tip   usageTip
+	hints hints
 }
 
 // windows are the open windows, for the menu's items, which act on the
@@ -91,6 +113,12 @@ func openWindow(restored *savedWindow) *window {
 		palette:  ui.NewSignal(false),
 		usage:    ui.NewSignalFunc([]usage(nil), nil),
 		sidebar:  ui.NewSignal(!hidden),
+
+		sidebarWidth: ui.NewSignal(savedSidebarWidth()),
+		resizing:     ui.NewSignal(false),
+		dragging:     ui.NewSignal(false),
+		sliding:      ui.NewSignal(false),
+
 		prefs:    ui.NewSignal(current),
 		contrast: ui.NewSignal(increaseContrast()),
 		looks:    make(chan struct{}, 1),
@@ -104,8 +132,9 @@ func openWindow(restored *savedWindow) *window {
 		MinWidth:      560,
 		MinHeight:     280,
 		TitleBarStyle: mygo.TitleBarHiddenInset,
-		// The window's buttons sit in the sidebar's header, as in the design.
-		TrafficLightPosition: &mygo.Point{X: 12, Y: 17},
+		// The window's buttons sit in the sidebar's header, over the icons of
+		// its rows, and as far into the card's corner without it.
+		TrafficLightPosition: &mygo.Point{X: 20, Y: headerMiddle - 7},
 		// The desktop shows, blurred, wherever the view draws no background,
 		// unless the user turned it off in the settings.
 		Vibrancy: material(current.Translucent),
@@ -125,7 +154,7 @@ func openWindow(restored *savedWindow) *window {
 		})
 	})
 	done := make(chan struct{})
-	w.tip.w = w
+	w.hints.w = w
 	w.win.OnClosed(func() {
 		close(done)
 		w.closed = true
@@ -195,7 +224,7 @@ const sidebarHiddenKey = "sidebarHidden"
 func (w *window) toggleSidebar() {
 	show := !w.sidebar.Peek()
 	w.folded = false
-	w.sidebar.Set(show)
+	w.setSidebar(show)
 	_ = preferences.Set(sidebarHiddenKey, !show)
 }
 
@@ -205,10 +234,10 @@ func (w *window) foldSidebar(narrow bool) {
 	switch {
 	case narrow && w.sidebar.Peek():
 		w.folded = true
-		w.sidebar.Set(false)
+		w.setSidebar(false)
 	case !narrow && w.folded:
 		w.folded = false
-		w.sidebar.Set(true)
+		w.setSidebar(true)
 	}
 }
 
@@ -219,7 +248,7 @@ type look struct{ primary, secondary, tertiary, hover, active, outline, border s
 // inactive is lk in a window without the user's input, which steps back
 // as the system's own do.
 func (lk look) inactive() look {
-	lk.primary, lk.secondary, lk.active = lk.secondary, lk.tertiary, lk.hover
+	lk.primary, lk.secondary = lk.secondary, lk.tertiary
 	return lk
 }
 
@@ -274,11 +303,11 @@ func (w *window) view() {
 			w.newTab(nil)
 		}
 	})
-	w.c.SetTooltipStyle(tooltipStyle)
 
 	// Over the material, where the window shows one, the view draws no
 	// background of its own and its colors let the material show.
 	vibrant := w.c.Vibrancy()
+	w.vibrant = vibrant
 	active := w.c.WindowActive()
 	w.look = func() look {
 		lk := opaqueLook
@@ -331,7 +360,7 @@ func (w *window) view() {
 		}
 	})
 
-	bar, size := w.c.TitleBar(), w.c.Size()
+	size := w.c.Size()
 	// Once the size is known: 0 is before the window's first.
 	ui.Watch(func() bool { w := size.Get().Width; return w > 0 && w < foldWidth }, func(narrow, _ bool) { w.foldSidebar(narrow) })
 	// What is seen is read.
@@ -370,90 +399,81 @@ func (w *window) view() {
 		}
 		menuBar.update()
 	})
-	// Where the buttons beside the window's own go: the end of the
-	// sidebar's header or, without the sidebar, after the window's.
-	actionsX := func() float32 {
-		if w.sidebar.Get() {
-			return sidebarWidth - 12 - actionsWidth
-		}
-		return max(bar.Get().Left+8, 12)
-	}
 	ui.Row().Style(fill).Children(func() {
 		ui.Show(w.sidebar, w.sidebarView)
+		// Main Content: a card for each pane of the tab.
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(cardMargin)).Children(func() {
-			// Main Content: the terminal on Background, in a card.
-			ui.Column().Style(fill, s.Radius(12), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
-				return s.Of(s.Background(cardColor(w.prefs.Get(), vibrant.Get())), s.BorderColor(w.look().border))
-			})).Children(func() {
-				// Header: the tab's title, which makes room for the buttons
-				// as the sidebar goes. The card's border is above it: a DIP
-				// less over the title centers it with the buttons.
-				ui.Row().DragWindow().Style(s.Width(s.Fill), s.Height(40), s.Padding(3, 16, 5, 16), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Box().Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
-						if w.sidebar.Get() {
-							return s.Of(s.Width(0), ui.Animate(slide))
-						}
-						return s.Of(s.Width(actionsX()+actionsWidth+12-cardMargin-16), ui.Animate(slide))
-					}))
-					ui.Show(func() bool { return w.selected.Get() != "" }, func() {
-						ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Dynamic(func() s.Attr { return s.TextColor(w.look().primary) })).Children(func() {
-							ui.DynamicOn(w.selected.Get, func(id string) {
-								if t := w.find(id); t != nil {
-									drawIcon(t.icon, 16)
-									w.label(t, shortPath)
-									ui.Show(func() bool { return t.focus.Get().branch.Get() != "" }, func() { w.branchView(t) })
-									ui.Box().Style(s.Grow(1))
-									// Zoom, by the panes it hides.
-									ui.Show(t.split, func() {
-										w.changingButton(func() *ui.SVG {
-											if t.zoomed.Get() {
-												return unzoomIcon
-											}
-											return zoomIcon
-										}, func() string { return zoomLabel(t.zoomed.Get()) }, "⇧⌘↩", t.zoomPane)
-									})
-								}
-							})
-						})
-					})
+			ui.DynamicOn(w.selected.Get, func(id string) {
+				if t := w.find(id); t != nil {
+					w.panesView(t)
+					return
+				}
+				w.card(func() {
+					w.cardHeaderView(func() bool { return true }, func() {})
+					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(w.emptyView)
 				})
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
-					ui.DynamicOn(w.selected.Get, func(id string) {
-						t := w.find(id)
-						if t == nil {
-							w.emptyView()
-							return
-						}
-						// The panes take the width they end with as the sidebar
-						// starts to move, so that their shells see one change
-						// of size rather than one a frame.
-						ui.Column().Style(s.Height(s.Fill), s.NoShrink(true), s.Dynamic(func() s.Attr {
-							width := size.Get().Width - 2*cardMargin - 2
-							if w.sidebar.Get() {
-								width -= sidebarWidth
-							}
-							return s.Width(width)
-						})).Children(func() { w.panesView(t) })
-					})
-				})
-				ui.Show(func() bool { return w.selected.Get() != "" && len(w.usage.Get()) > 0 }, w.usageView)
 			})
 		})
+		ui.Show(func() bool { return w.selected.Get() != "" && len(w.usage.Get()) > 0 }, w.usageView)
+		ui.Show(func() bool { return w.sidebar.Get() || w.dragging.Get() }, w.sidebarHandle)
 		// Over both, so that they glide from one place to the other.
-		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Top(8), s.Gap(actionsGap), s.Dynamic(func() s.Attr {
-			return s.Of(s.X(actionsX()), ui.Animate(glide))
+		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Top(headerMiddle-16), s.Gap(actionsGap), s.Dynamic(func() s.Attr {
+			if w.resizing.Get() {
+				return s.X(w.actionsX())
+			}
+			return s.Of(s.X(w.actionsX()), ui.Animate(glide))
 		})).Children(w.windowActions)
 	})
 	w.paletteView()
 }
 
-// branchView makes the Git branch of t, after its title.
-func (w *window) branchView(t *tab) {
-	ui.Row().Label(func() string { return "Git branch " + t.focus.Get().branch.Get() }).Style(s.Gap(4), s.Margin(0, 0, 0, 8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(240), s.Dynamic(func() s.Attr {
+// actionsX is where the buttons beside the window's own go: the end of the
+// sidebar's header or, without the sidebar, after the window's.
+func (w *window) actionsX() float32 {
+	if w.sidebar.Get() {
+		return w.sidebarSize() - sidebarInset - actionsWidth
+	}
+	return max(w.c.TitleBar().Get().Left+iconGap-8, 12)
+}
+
+// cardLead is the room that the header of the card at the window's corner
+// leaves for the buttons there while the sidebar is hidden.
+func (w *window) cardLead() float32 {
+	const start = cardMargin + 1 + 16 // the card's border, and its header's padding
+	return w.actionsX() + actionsWidth + iconGap - 8 - start
+}
+
+// card makes a card of the window, which holds content on the terminal's
+// background.
+func (w *window) card(content func()) ui.Element {
+	return ui.Column().Style(fill, s.Radius(12), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+		return s.Of(s.Background(cardColor(w.prefs.Get(), w.vibrant.Get())), s.BorderColor(w.look().border))
+	})).Children(content)
+}
+
+// cardHeaderView makes the header of a card, which drags the window. That of
+// the card at the window's corner, as leading tells, makes room for the
+// window's buttons as the sidebar goes. It is centered with them.
+func (w *window) cardHeaderView(leading func() bool, content func()) {
+	ui.Row().DragWindow().Style(s.Width(s.Fill), s.Height(cardHeader), s.Padding(headerInset, headerInset, headerInset, 16), s.Gap(0), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+			if w.sidebar.Get() || !leading() {
+				return s.Of(s.Width(0), ui.Animate(slide))
+			}
+			return s.Of(s.Width(w.cardLead()), ui.Animate(slide))
+		}))
+		content()
+	})
+}
+
+// branchView makes the Git branch of p, after its name. It takes the room
+// it needs, and what is cut where there is none shows in its tooltip.
+func (w *window) branchView(p *pane) {
+	ui.Row().Label(func() string { return "Git branch " + p.branch.Get() }).Style(s.Gap(4), s.Margin(0, 0, 0, 8), s.Align(s.Center), s.MinWidth(0), s.Dynamic(func() s.Attr {
 		return s.TextColor(w.look().tertiary)
 	})).Children(func() {
 		ui.Icon(branchIcon).Style(s.Width(14), s.Height(14), s.NoShrink(true))
-		ui.Text(func() string { return t.focus.Get().branch.Get() }).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20))
+		w.cutTooltip(ui.Text(p.branch).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20)), p.branch.Get)
 	})
 }
 
@@ -485,6 +505,7 @@ func main() {
 		menuBar = newMenuBar()
 		mygo.App.SetMenu(menuBar.bar)
 		startShortcuts()
+		startTooltips()
 		watchContrast()
 		startServices()
 		go programPath() // for the settings not to wait for it

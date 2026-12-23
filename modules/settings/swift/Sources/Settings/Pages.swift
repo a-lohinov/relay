@@ -14,7 +14,7 @@ struct RelaySettings: SettingsContainer {
         .confirmationDialog("Restore all settings to their defaults?", isPresented: $restoring) {
             Button("Restore Defaults", role: .destructive) { model.values = model.info.defaults }
         } message: {
-            Text("Your projects and open tabs aren’t affected.")
+            Text("Your projects and open sessions aren’t affected.")
         }
     }
 
@@ -39,29 +39,29 @@ struct RelaySettings: SettingsContainer {
 
     private var general: some SettingsContent {
         SettingsPage("General", systemImage: "gearshape") {
-            PageIntroduction(title: "General", summary: "Choose how Relay starts, and what happens when you open and close tabs.", symbol: "gearshape")
+            PageIntroduction(title: "General", symbol: "gearshape")
             SettingsSection("Startup") {
                 Toggle("Open Relay at login", isOn: $model.values.openAtLogin)
                     .indexed("Open Relay at login", tags: ["startup", "launch", "login item"])
                 Toggle(isOn: $model.values.restoreTabs) {
-                    Text("Restore tabs from the last time")
+                    Text("Restore sessions from the last time")
                     Text("Shells start again in the same folders. Running programs and output aren’t restored.")
                 }
-                .indexed("Restore tabs from the last time", tags: ["startup", "launch", "session", "reopen", "panes"])
+                .indexed("Restore sessions from the last time", tags: ["startup", "launch", "tabs", "reopen", "panes"])
                 Picker("New windows open with", selection: $model.values.tabAtLaunch) {
-                    Text("A New Tab").tag(true)
+                    Text("A New Session").tag(true)
                     Text("Start Screen").tag(false)
                 }
                 .indexed("New windows open with", tags: ["startup", "launch", "empty", "start screen"])
             }
-            SettingsSection("New Tabs") {
+            SettingsSection("New Sessions") {
                 Picker(selection: $model.values.folder) {
                     Text("Home Folder").tag(Folder.folderHome)
-                    Text("Current Tab’s Folder").tag(Folder.folderCurrent)
+                    Text("Current Session’s Folder").tag(Folder.folderCurrent)
                     Text("Other Folder").tag(Folder.folderCustom)
                 } label: {
                     Text("Start in")
-                    Text("Tabs in a project always start in the project’s folder.")
+                    Text("Sessions in a project always start in the project’s folder.")
                 }
                 .indexed("Start in", tags: ["working directory", "folder", "path", "cwd"])
                 FolderRow(path: $model.values.customFolder)
@@ -71,11 +71,11 @@ struct RelaySettings: SettingsContainer {
             SettingsSection("Closing") {
                 Toggle(isOn: $model.values.confirmClose) {
                     Text("Ask before closing running commands")
-                    Text("Applies to tabs, windows, and quitting Relay. Works with zsh.")
+                    Text("Applies to sessions, windows, and quitting Relay. Works with zsh.")
                 }
                 .indexed("Ask before closing running commands", tags: ["confirm", "close", "quit", "process"])
-                Toggle("Close the window with its last tab", isOn: $model.values.closeWithLastTab)
-                    .indexed("Close the window with its last tab", tags: ["close", "window", "empty"])
+                Toggle("Close the window with its last session", isOn: $model.values.closeWithLastTab)
+                    .indexed("Close the window with its last session", tags: ["close", "window", "empty"])
             }
             SettingsSection("Updates") {
                 Toggle(isOn: $model.values.autoUpdate) {
@@ -96,7 +96,7 @@ struct RelaySettings: SettingsContainer {
 
     private var appearance: some SettingsContent {
         SettingsPage("Appearance", systemImage: "paintpalette") {
-            PageIntroduction(title: "Appearance", summary: "Choose how Relay’s windows and the terminal’s colors look.", symbol: "paintpalette")
+            PageIntroduction(title: "Appearance", symbol: "paintpalette")
             SettingsSection("Appearance") {
                 AppearancePicker(selection: $model.values.appearance)
                     .indexed("Appearance", tags: ["theme", "light", "dark", "system", "color scheme"])
@@ -108,10 +108,10 @@ struct RelaySettings: SettingsContainer {
                 }
                 .indexed("Translucent background", tags: ["vibrancy", "transparency", "blur", "opacity"])
                 Toggle(isOn: $model.values.showFolder) {
-                    Text("Show folder in tab names")
+                    Text("Show folder in session names")
                     Text("For example, “zsh ~” instead of “zsh”.")
                 }
-                .indexed("Show folder in tab names", tags: ["sidebar", "tab", "title", "path"])
+                .indexed("Show folder in session names", tags: ["sidebar", "tab", "title", "path"])
             }
             SettingsSection("Terminal Colors") {
                 themePicker("Light theme", "Used while Relay is light.", $model.values.lightTheme, model.info.lightThemes)
@@ -137,7 +137,7 @@ struct RelaySettings: SettingsContainer {
 
     private var terminal: some SettingsContent {
         SettingsPage("Terminal", systemImage: "terminal.fill") {
-            PageIntroduction(title: "Terminal", summary: "Set the terminal’s text and cursor, and how it responds to the mouse.", symbol: "terminal.fill")
+            PageIntroduction(title: "Terminal", symbol: "terminal.fill")
             SettingsSection("Text") {
                 Picker("Font", selection: $model.values.fontFamily) {
                     Text("System Monospaced").tag("")
@@ -192,7 +192,7 @@ struct RelaySettings: SettingsContainer {
 
     private var shell: some SettingsContent {
         SettingsPage("Shell", systemImage: "chevron.left.forwardslash.chevron.right") {
-            PageIntroduction(title: "Shell", summary: "Choose what runs in a tab and what it can use. Changes apply to new tabs.",
+            PageIntroduction(title: "Shell", summary: "Changes apply to new sessions.",
                              symbol: "chevron.left.forwardslash.chevron.right")
             SettingsSection("Program") {
                 Picker("Shell", selection: $model.values.shell) {
@@ -201,10 +201,10 @@ struct RelaySettings: SettingsContainer {
                     ForEach(model.info.shells, id: \.self) { Text($0).tag($0) }
                 }
                 .indexed("Shell", tags: ["zsh", "bash", "fish", "command"])
-                Picker("Scrollback per tab", selection: $model.values.scrollbackMB) {
+                Picker("Scrollback per session", selection: $model.values.scrollbackMB) {
                     ForEach([1, 10, 50, 100, 500], id: \.self) { Text("\($0) MB").tag($0) }
                 }
-                .indexed("Scrollback per tab", tags: ["history", "buffer", "memory", "lines"])
+                .indexed("Scrollback per session", tags: ["history", "buffer", "memory", "lines"])
             }
             SettingsSection("Keyboard") {
                 Toggle(isOn: $model.values.optionAsAlt) {
@@ -248,11 +248,11 @@ struct RelaySettings: SettingsContainer {
 
     private var notifications: some SettingsContent {
         SettingsPage("Notifications", systemImage: "bell.badge") {
-            PageIntroduction(title: "Notifications", summary: "Choose how programs get your attention.", symbol: "bell.badge")
+            PageIntroduction(title: "Notifications", symbol: "bell.badge")
             SettingsSection("Programs") {
                 Toggle(isOn: $model.values.notifications) {
                     Text("Show notifications from programs")
-                    Text("Only when you aren’t looking at the program’s tab.")
+                    Text("Only when you aren’t looking at the program’s session.")
                 }
                 .indexed("Show notifications from programs", tags: ["alerts", "banner"])
                 Button("Open Notification Settings…") {
@@ -278,9 +278,8 @@ struct RelaySettings: SettingsContainer {
 
     private var tools: some SettingsContent {
         SettingsPage("AI Tools", systemImage: "gauge.with.dots.needle.50percent") {
-            PageIntroduction(title: "AI Tools", summary: "See the AI tools installed on this Mac, and how much of their limits you have used, below the terminal.",
-                             symbol: "gauge.with.dots.needle.50percent")
-            SettingsSection("Below the Terminal") {
+            PageIntroduction(title: "AI Tools", symbol: "gauge.with.dots.needle.50percent")
+            SettingsSection("Title Bar") {
                 Toggle("Show AI tools", isOn: Binding { !model.values.hideTools } set: { model.values.hideTools = !$0 })
                     .indexed("Show AI tools", tags: ["usage", "limits", "quota", "indicator", "cli"])
             }
@@ -295,7 +294,9 @@ struct RelaySettings: SettingsContainer {
                                 ToolLogo(svg: tool.logo)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(tool.name)
-                                    Text(tool.detail).font(.subheadline).foregroundStyle(.secondary)
+                                    if !tool.detail.isEmpty {
+                                        Text(tool.detail).font(.subheadline).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
@@ -329,8 +330,8 @@ struct RelaySettings: SettingsContainer {
 
     private var shortcuts: some SettingsContent {
         SettingsPage("Shortcuts", systemImage: "command") {
-            PageIntroduction(title: "Shortcuts", summary: "Work with tabs, windows, and text from the keyboard, in any keyboard layout.", symbol: "command")
-            SettingsSection("Tabs and Windows") { shortcutRows("Tabs and Windows") }
+            PageIntroduction(title: "Shortcuts", summary: "Shortcuts work in any keyboard layout.", symbol: "command")
+            SettingsSection("Sessions and Windows") { shortcutRows("Sessions and Windows") }
             SettingsSection("Panes") { shortcutRows("Panes") }
             SettingsSection("Terminal") { shortcutRows("Terminal") }
             SettingsSection("View") { shortcutRows("View") }
@@ -429,7 +430,7 @@ struct FolderRow: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Choose the folder new tabs start in."
+        panel.message = "Choose the folder new sessions start in."
         if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path) }
         if panel.runModal() == .OK, let url = panel.url { path = url.path }
     }

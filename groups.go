@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"
@@ -133,6 +135,7 @@ func (w *window) shiftGroup(g *group, n int) {
 func (w *window) groupTab(t *tab) {
 	g := w.addGroup(w.randomName(), "")
 	w.moveTab(t, g)
+	w.setSidebar(true) // where the field is
 	g.renaming.Set(true)
 }
 
@@ -201,7 +204,7 @@ func (w *window) closeTabsOf(g *group) {
 		closeAll()
 		return
 	}
-	w.confirm("Close all tabs in “"+g.name.Peek()+"”?", stillRunning(busy, "Closing the tabs"), "Close Tabs", closeAll)
+	w.confirm("Close all sessions in “"+g.name.Peek()+"”?", stillRunning(busy, "Closing the sessions"), "Close Sessions", closeAll)
 }
 
 // rename names g, unless name is blank.
@@ -229,7 +232,7 @@ func (w *window) chooseProject() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: w.win, Directory: true, Multiple: true, CreateDirectories: true,
-			ButtonLabel: "Add Project", Message: "Choose a folder. New tabs in the project open there.",
+			ButtonLabel: "Add Project", Message: "Choose a folder. New sessions in the project open there.",
 		})
 		w.c.Post(func() {
 			if err != nil {
@@ -272,6 +275,8 @@ type project struct {
 	Name string `json:"name"`
 	// Color is that of its group.
 	Color string `json:"color,omitempty"`
+	// Used is when a tab opened in it last, in Unix seconds.
+	Used int64 `json:"used,omitempty"`
 }
 
 const projectsKey = "projects"
@@ -283,6 +288,30 @@ func loadProjects() []project {
 }
 
 func saveProjects(saved []project) { _ = preferences.Set(projectsKey, saved) }
+
+// usedProject keeps that a tab opens in the project at path.
+func usedProject(path string) {
+	saved := loadProjects()
+	for i := range saved {
+		if saved[i].Path == path {
+			saved[i].Used = time.Now().Unix()
+			saveProjects(saved)
+			return
+		}
+	}
+}
+
+// recentProjects are at most n of the window's projects, the one used last
+// first. In an effect, it follows them.
+func (w *window) recentProjects(n int) []*group {
+	used := map[string]int64{}
+	for _, p := range loadProjects() {
+		used[p.Path] = p.Used
+	}
+	out := slices.DeleteFunc(slices.Clone(w.groups.Get()), func(g *group) bool { return !g.isProject() })
+	slices.SortStableFunc(out, func(a, b *group) int { return cmp.Compare(used[b.path], used[a.path]) })
+	return out[:min(n, len(out))]
+}
 
 // groupColors are the colors a group can have, to tell it by.
 var groupColors = []struct {
@@ -322,16 +351,16 @@ func showInFinder(path string) {
 
 func pinLabel(t *tab) string {
 	if t.pinned.Peek() {
-		return "Unpin Tab"
+		return "Unpin Session"
 	}
-	return "Pin Tab"
+	return "Pin Session"
 }
 
 func muteLabel(t *tab) string {
 	if t.muted.Peek() {
-		return "Unmute Tab"
+		return "Unmute Session"
 	}
-	return "Mute Tab"
+	return "Mute Session"
 }
 
 // pin keeps t above the other tabs of its group, or lets it go.
@@ -342,7 +371,7 @@ func (w *window) pin(t *tab) {
 
 // tabMenu is the context menu of a tab.
 func (w *window) tabMenu(m *ui.Menu, t *tab) {
-	m.Item("Rename Tab").OnClick(func() { w.startRenaming(t) })
+	m.Item("Rename Session").OnClick(func() { w.startRenaming(t) })
 	m.Item(pinLabel(t)).OnClick(func() { w.pin(t) })
 	m.Item(muteLabel(t)).OnClick(func() { t.muted.Set(!t.muted.Peek()) })
 	if t.unread.Peek() {
@@ -352,8 +381,8 @@ func (w *window) tabMenu(m *ui.Menu, t *tab) {
 	}
 	m.Item("Copy Path").OnClick(func() { copyPath(t.dir()) })
 	m.Separator()
-	m.Item("Move Tab Up").Disabled(w.beside(t, -1) == nil).OnClick(func() { w.shiftTab(t, -1) })
-	m.Item("Move Tab Down").Disabled(w.beside(t, 1) == nil).OnClick(func() { w.shiftTab(t, 1) })
+	m.Item("Move Session Up").Disabled(w.beside(t, -1) == nil).OnClick(func() { w.shiftTab(t, -1) })
+	m.Item("Move Session Down").Disabled(w.beside(t, 1) == nil).OnClick(func() { w.shiftTab(t, 1) })
 	m.Submenu("Move to Group", func(m *ui.Menu) {
 		m.Item("New Group").Disabled(!t.group.isProject() && len(tabsIn(w.tabs.Peek(), t.group)) == 1).OnClick(func() { w.groupTab(t) })
 		for i, g := range slices.DeleteFunc(slices.Clone(w.groups.Peek()), func(g *group) bool { return g == t.group }) {
@@ -364,7 +393,7 @@ func (w *window) tabMenu(m *ui.Menu, t *tab) {
 		}
 	})
 	m.Separator()
-	m.Item("Close Tab").OnClick(func() { w.requestClose(t.id) })
+	m.Item("Close Session").OnClick(func() { w.requestClose(t.id) })
 }
 
 // groupMenu is the context menu of a group's title.
@@ -373,10 +402,10 @@ func (w *window) groupMenu(m *ui.Menu, g *group) {
 	if g.isProject() {
 		kind = "Project"
 	}
-	m.Item("New Tab").OnClick(func() { w.newTab(g) })
+	m.Item("New Session").OnClick(func() { w.newTab(g) })
 	if g.isProject() {
 		if trees := gitWorktrees(g.path); len(trees) > 0 {
-			m.Submenu("New Tab in Worktree", func(m *ui.Menu) {
+			m.Submenu("New Session in Worktree", func(m *ui.Menu) {
 				for _, tree := range trees {
 					m.Item(tree.branch).Subtitle(shortPath(tree.dir)).OnClick(func() { w.newTabAt(g, tree.dir) })
 				}
@@ -397,7 +426,7 @@ func (w *window) groupMenu(m *ui.Menu, g *group) {
 	m.Item("Move " + kind + " Down").Disabled(!w.canShiftGroup(g, 1)).OnClick(func() { w.shiftGroup(g, 1) })
 	m.Separator()
 	if g.isProject() {
-		m.Item("Close All Tabs").Disabled(len(tabsIn(w.tabs.Peek(), g)) == 0).OnClick(func() { w.closeTabsOf(g) })
+		m.Item("Close All Sessions").Disabled(len(tabsIn(w.tabs.Peek(), g)) == 0).OnClick(func() { w.closeTabsOf(g) })
 		m.Item("Remove Project").OnClick(func() { w.removeProject(g) })
 	} else {
 		m.Item("Close Group").OnClick(func() { w.closeTabsOf(g) })

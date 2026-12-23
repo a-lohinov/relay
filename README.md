@@ -6,7 +6,7 @@
 
 **A native macOS terminal for working with AI agents.**
 
-Vertical tabs, projects, and split panes, powered by Ghostty's engine.
+Vertical sessions, projects, and split panes, powered by Ghostty's engine.
 
 <p>
   <a href="https://github.com/a-lohinov/relay/releases/latest"><img src="https://img.shields.io/github/v/release/a-lohinov/relay?label=release&color=7A3DFF" alt="Latest release" /></a>
@@ -19,7 +19,7 @@ Vertical tabs, projects, and split panes, powered by Ghostty's engine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
-  <img src="docs/images/window-light.png" width="840" alt="Relay with Claude, Codex, and shell tabs in the sidebar, and a Git project open in the terminal">
+  <img src="docs/images/window-light.png" width="840" alt="Relay with Claude, Codex, and shell sessions in the sidebar, and a Git project open in the terminal">
 </picture>
 
 </div>
@@ -42,13 +42,13 @@ Or download the `.dmg` from the [latest release](https://github.com/a-lohinov/re
 
 ### Split panes
 
-Work side by side in one tab. Zoom a pane to focus on it. Tabs and panes reopen in the same folders after a restart.
+Work side by side in one session. Zoom a pane to focus on it. Sessions and panes reopen in the same folders after a restart.
 
 </td>
 <td width="58%">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/panes-dark.png">
-  <img src="docs/images/panes-light.png" alt="A tab split into Vim, a test run, and a Git log">
+  <img src="docs/images/panes-light.png" alt="A session split into Vim, a test run, and a Git log">
 </picture>
 </td>
 </tr>
@@ -57,7 +57,7 @@ Work side by side in one tab. Zoom a pane to focus on it. Tabs and panes reopen 
 
 ### Command Palette
 
-Press <kbd>⇧⌘P</kbd> to find any command, tab, or project.
+Press <kbd>⌘P</kbd> to find any command, session, or project.
 
 </td>
 <td width="58%">
@@ -69,9 +69,9 @@ Press <kbd>⇧⌘P</kbd> to find any command, tab, or project.
 </tr>
 </table>
 
-- **AI agents:** tabs show which one is running, including Claude Code, Codex, and 23 others.
+- **AI agents:** sessions show which one is running, including Claude Code, Codex, and 23 others.
 - **Usage limits:** see how much of your Codex and Claude Code limits you have used. Relay never reads your credentials.
-- **Projects:** group tabs by folder, with the Git branch in view.
+- **Projects:** group sessions by folder, with the Git branch in view.
 - **Native:** light and dark themes, a translucent window, and no web view.
 - **Any keyboard layout:** shortcuts work in every input language.
 
@@ -79,13 +79,15 @@ Press <kbd>⇧⌘P</kbd> to find any command, tab, or project.
 
 | Action | Keys |
 | --- | --- |
-| New Tab | <kbd>⌘T</kbd> |
+| New Session | <kbd>⌘T</kbd> |
 | Split Right / Down | <kbd>⌘D</kbd> / <kbd>⇧⌘D</kbd> |
 | Zoom Pane | <kbd>⇧⌘↩</kbd> |
 | Close Pane | <kbd>⌘W</kbd> |
 | Find | <kbd>⌘F</kbd> |
 | Add Project | <kbd>⌘O</kbd> |
-| Command Palette | <kbd>⇧⌘P</kbd> |
+| Command Palette | <kbd>⌘P</kbd> |
+| Go to Session Needing You | <kbd>⌘J</kbd> |
+| Show or Hide Sidebar | <kbd>⌘B</kbd> |
 
 See the rest in **Settings → Shortcuts**.
 

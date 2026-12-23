@@ -226,7 +226,8 @@ private struct PageLabel: View {
 /// What a page is for, in the card it starts with.
 struct PageIntroduction: View {
     let title: String
-    let summary: String
+    /// What the page’s title and controls don’t say, "" for nothing.
+    var summary = ""
     let symbol: String
 
     var body: some View {
@@ -235,10 +236,12 @@ struct PageIntroduction: View {
                 PageIcon(symbol: symbol, size: 40)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !summary.isEmpty {
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

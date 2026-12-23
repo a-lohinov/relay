@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,9 +39,11 @@ func open(t *testing.T, restored *savedWindow) *opened {
 	w := &window{
 		tabs: ui.NewSignalFunc([]*tab(nil), nil), groups: ui.NewSignalFunc([]*group(nil), nil), usage: ui.NewSignalFunc([]usage(nil), nil),
 		selected: ui.NewSignal(""), sidebar: ui.NewSignal(true), palette: ui.NewSignal(false),
-		prefs: ui.NewSignal(current), contrast: ui.NewSignal(false), looks: make(chan struct{}, 1), restored: restored,
+		prefs: ui.NewSignal(current), contrast: ui.NewSignal(false),
+		sidebarWidth: ui.NewSignal[float32](sidebarUsual), resizing: ui.NewSignal(false), dragging: ui.NewSignal(false),
+		sliding: ui.NewSignal(false), looks: make(chan struct{}, 1), restored: restored,
 	}
-	w.tip.w = w
+	w.hints.w = w
 	o := &opened{window: w, t: t, tt: ui.NewTesterWith(w.view, 1100, 700, ui.TesterOptions{Dark: os.Getenv("DARK") == "1"})}
 	o.tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 80, Bottom: 48})
 	o.tt.Frame()
@@ -109,7 +112,7 @@ func TestPanes(t *testing.T) {
 	c = third.view.Bounds()
 	o.tt.ClickAt(ui.Point{X: c.X + 40, Y: c.Y + 40})
 	o.until("the focus where the click is", func() bool { return tab.focus.Peek() == third && third.view.Focused() })
-	o.tt.Drag(ui.Point{X: c.X - 0.5, Y: c.Y + 40}, ui.Point{X: c.X - 100, Y: c.Y + 40})
+	o.tt.Drag(ui.Point{X: c.X - 1 - paneGap/2, Y: c.Y + 40}, ui.Point{X: c.X - 100, Y: c.Y + 40})
 	o.until("the divider's move", func() bool { return third.view.Bounds().X < c.X-90 && third.view.Focused() })
 
 	third.term.Send([]byte("exit\r"))
@@ -231,4 +234,86 @@ func TestSettings(t *testing.T) {
 	cols, _ := before.term.Size()
 	before.apply(v, current)
 	o.until("a larger text", func() bool { n, _ := before.term.Size(); return n < cols })
+}
+
+func TestPalette(t *testing.T) {
+	o := open(t, nil)
+	p := o.tabs.Peek()[0].focus.Peek()
+	o.until("the terminal's focus", p.view.Focused)
+	// chosen is the line selected, which assistive technology reads as
+	// focused though the field has the focus.
+	chosen := func() string {
+		var selected, read []string
+		for _, a := range o.tt.AccessAll() {
+			if a.Role == ui.RoleListItem && a.Selected {
+				selected = append(selected, a.Name)
+			}
+			if a.Focused {
+				read = append(read, a.Name)
+			}
+		}
+		if len(selected) != 1 || !slices.Equal(read, selected) {
+			t.Errorf("%q are selected, and %q read", selected, read)
+			return ""
+		}
+		return selected[0]
+	}
+	is := func(what, want string) {
+		t.Helper()
+		o.tt.Frame()
+		if got := chosen(); got != want {
+			t.Errorf("%s chose %q, not %q", what, got, want)
+		}
+	}
+	middle := func(name string) ui.Point {
+		a, ok := o.tt.AccessNamed(name)
+		if !ok {
+			t.Fatalf("no line %q", name)
+		}
+		return ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2}
+	}
+
+	o.openPalette()
+	o.tt.Advance(time.Second)
+	still := middle("Copy Path")
+	o.openPalette()
+	o.tt.Advance(time.Second)
+	o.tt.MoveTo(still)
+	o.openPalette()
+	o.tt.Advance(time.Second)
+	is("opening under the pointer", "New Session")
+
+	all := o.actions()
+	last := all[len(all)-1].title
+	o.tt.Key(0, ui.KeyUp)
+	is("Up from the first", last)
+	o.tt.Key(0, ui.KeyDown)
+	is("Down from the last", "New Session")
+	o.tt.Key(ui.Super, ui.KeyDown)
+	o.tt.Advance(time.Second)
+	is("Command-Down", last)
+	o.tt.Key(ui.Super, ui.KeyUp)
+	o.tt.Advance(time.Second)
+	is("Command-Up", "New Session")
+
+	o.tt.MoveTo(middle("New Window"))
+	is("the pointer", "New Window")
+	o.tt.Key(0, ui.KeyDown)
+	is("Down from the pointer's", "Add Project…")
+
+	o.tt.Type("nothing like it")
+	o.tt.Key(0, ui.KeyDown)
+	o.tt.Key(0, ui.KeyEnter)
+	if said := o.tt.Announcements(); !o.palette.Peek() || len(said) == 0 || said[len(said)-1] != "No results" {
+		t.Errorf("without results it said %q", said)
+	}
+	o.tt.Key(0, ui.KeyEscape)
+	o.until("the terminal's focus back", func() bool { return !o.palette.Peek() && p.view.Focused() })
+
+	o.openPalette()
+	o.tt.Advance(time.Second)
+	o.tt.Type("hide side")
+	is("typing", "Hide Sidebar")
+	o.tt.Key(0, ui.KeyEnter)
+	o.until("the command", func() bool { return !o.palette.Peek() && !o.sidebar.Peek() })
 }

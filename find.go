@@ -96,10 +96,10 @@ func (w *window) findBar(p *pane) {
 			}
 		})
 		f.field.Label("Find").Style(s.Grow(1), s.MinWidth(0), s.Margin(0, 4, 0, 4), s.TextColor(colorPrimary), s.PlaceholderColor(colorTertiary))
-		ui.Text(func() string { return found(f.status.Get()) }).Style(s.NoShrink(true), s.SingleLine(true), s.Margin(0, 4, 0, 0))
+		ui.Text(func() string { return found(f.status.Get()) }).Style(s.NoShrink(true), s.SingleLine(true), s.FontFeatures("tnum"), s.Margin(0, 4, 0, 0))
 		button := func(icon *ui.SVG, label, keys string, onClick func(), look ...s.Attr) {
 			b := ui.ButtonBase().Label(label).KeepFocus().Style(findButton, s.Hover(s.Background(glassHover), s.TextColor(colorPrimary))).OnClick(onClick)
-			tooltip(b, always(label), keys)
+			w.tooltip(b, always(label), keys)
 			b.Children(func() { ui.Icon(icon).Style(icon16, s.Of(look...)) })
 		}
 		button(chevronDownIcon, "Find Next", "⌘G", func() { p.findNext(false) }, s.Rotate(180))

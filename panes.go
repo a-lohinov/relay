@@ -28,6 +28,10 @@ type pane struct {
 	program *ui.Signal[string]
 	// running is whether a command runs, as far as the shell tells: zsh does.
 	running *ui.Signal[bool]
+	// state is what the running program does, and reports whether it tells
+	// so itself rather than by its title.
+	state   *ui.Signal[agentState]
+	reports bool
 	// tool is the name of the program running in it, of those that Relay
 	// knows, "" for none. tty is the device of its terminal, 0 until known,
 	// which finds it. found is the program found last, since foundAt.
@@ -93,8 +97,12 @@ func (l *layout) with(p *pane, to *layout) *layout {
 	return &layout{vertical: l.vertical, first: first, second: second, percent: l.percent}
 }
 
-// The least room of a pane, which the dividers keep.
-const paneMinWidth, paneMinHeight = 120, 56
+// The least room of a pane, header included, which the handles between them
+// keep, and the gap between two.
+const (
+	paneMinWidth, paneMinHeight = 180, 100
+	paneGap                     = cardMargin
+)
 
 // room is the least room that l needs.
 func (l *layout) room() (width, height float32) {
@@ -104,9 +112,9 @@ func (l *layout) room() (width, height float32) {
 	w1, h1 := l.first.room()
 	w2, h2 := l.second.room()
 	if l.vertical {
-		return max(w1, w2), h1 + 1 + h2
+		return max(w1, w2), h1 + paneGap + h2
 	}
-	return w1 + 1 + w2, max(h1, h2)
+	return w1 + paneGap + w2, max(h1, h2)
 }
 
 // panes returns the panes of t, in their order on the screen.
@@ -188,7 +196,7 @@ func (w *window) newPane(t *tab, dir string) *pane {
 	w.next++
 	p := &pane{
 		id: fmt.Sprint(w.next), tab: t, shell: shellName(loginShell()),
-		program: ui.NewSignal(""), running: ui.NewSignal(false), tool: ui.NewSignal(""),
+		program: ui.NewSignal(""), running: ui.NewSignal(false), state: ui.NewSignal(agentQuiet), tool: ui.NewSignal(""),
 		dir: ui.NewSignal(dir), branch: ui.NewSignal(""), find: newFind(),
 	}
 	if current.Shell != "" {
@@ -196,17 +204,37 @@ func (w *window) newPane(t *tab, dir string) *pane {
 	}
 	o := terminalOptions(current)
 	o.Dir = dir
-	// The menu's commands, for the keys it does not get: ⌘= is ⌘+ too.
+	// The menu's commands, for the keys it does not get: ⌘= is ⌘+ too, and
+	// Control-Tab goes through the tabs as in browsers.
 	o.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
-		if key == ui.KeyEqual && mods&^ui.Shift == ui.Super {
+		switch {
+		case key == ui.KeyEqual && mods&^ui.Shift == ui.Super:
 			p.zoomBy(1)
-			return true
+		case key == ui.KeyTab && mods == ui.Ctrl:
+			w.step(1)
+		case key == ui.KeyTab && mods == ui.Ctrl|ui.Shift:
+			w.step(-1)
+		default:
+			return false
 		}
-		return false
+		return true
 	}
 	o.ContextMenu = func(m *ui.Menu) { w.paneMenu(m, p) }
 	// The callbacks run on a goroutine of the terminal.
-	o.OnTitle = func(title string) { w.c.Post(func() { p.titled(title) }) }
+	o.OnTitle = func(title string) {
+		w.c.Post(func() {
+			p.titled(title)
+			if !p.reports && !strings.HasPrefix(title, ttyTitle) {
+				w.setState(p, titleState(title))
+			}
+		})
+	}
+	o.OnProgramStatus = func(all []terminal.ProgramStatus) {
+		w.c.Post(func() {
+			p.reports = len(all) > 0
+			w.setState(p, reportedState(all))
+		})
+	}
 	o.OnShellStatus = func(st terminal.ShellStatus) {
 		// What runs shows at once, not as watchTools looks next: programs
 		// take a moment to start, and those over at once don't show.
@@ -218,6 +246,8 @@ func (w *window) newPane(t *tab, dir string) *pane {
 		w.c.Post(func() {
 			p.phase(st.Phase)
 			if st.Phase == terminal.ShellIdle { // the command may have changed them
+				p.reports = false
+				w.setState(p, agentQuiet)
 				w.refreshBranch(p)
 				w.refreshUsage()
 			}
@@ -246,7 +276,7 @@ func (w *window) newPane(t *tab, dir string) *pane {
 // splitPane opens a pane beside p, or below it when vertical, with a shell
 // in the same folder. The two share p's room.
 func (w *window) splitPane(p *pane, vertical bool) {
-	if cols, rows := p.term.Size(); !vertical && cols < 24 || vertical && rows < 6 {
+	if b := p.view.Bounds(); !vertical && b.W < 2*paneMinWidth+paneGap || vertical && b.H+cardHeader < 2*paneMinHeight+paneGap {
 		mygo.Shell.Beep() // no room for two
 		return
 	}
@@ -326,6 +356,112 @@ func (w *window) stepPane(t *tab, n int) {
 	w.focusPane(panes[(i+n+len(panes))%len(panes)])
 }
 
+// place is where a pane is in its tab, whose sides are 1 long.
+type place struct {
+	p          *pane
+	x, y, w, h float32
+}
+
+// places returns where the panes of l are, in the part of the tab that r is.
+func (l *layout) places(r place) []place {
+	if l.pane != nil {
+		r.p = l.pane
+		return []place{r}
+	}
+	a, b, part := r, r, l.percent.Peek()/100
+	if l.vertical {
+		a.h = r.h * part
+		b.y, b.h = r.y+a.h, r.h-a.h
+	} else {
+		a.w = r.w * part
+		b.x, b.w = r.x+a.w, r.w-a.w
+	}
+	return append(l.first.places(a), l.second.places(b)...)
+}
+
+// The ways to go from a pane.
+type direction uint8
+
+const (
+	toLeft direction = iota
+	toRight
+	above
+	below
+)
+
+// turned is r as it is when d is to the right.
+func (r place) turned(d direction) place {
+	if d == above || d == below {
+		r.x, r.y, r.w, r.h = r.y, r.x, r.h, r.w
+	}
+	if d == toLeft || d == above {
+		r.x = 1 - r.x - r.w
+	}
+	return r
+}
+
+// focusToward focuses the pane beside the focused one of t in direction d:
+// the nearest, and of those the one whose middle is nearest to its own.
+func (w *window) focusToward(t *tab, d direction) {
+	const near = 0.001
+	all := t.layout.Peek().places(place{w: 1, h: 1})
+	i := slices.IndexFunc(all, func(r place) bool { return r.p == t.focus.Peek() })
+	if i < 0 {
+		return
+	}
+	from := all[i].turned(d)
+	var to *pane
+	var far, aside float32
+	for _, r := range all {
+		r = r.turned(d)
+		gap := r.x - (from.x + from.w)
+		if gap < -near || r.y >= from.y+from.h-near || r.y+r.h <= from.y+near {
+			continue // behind it, or not beside it
+		}
+		off := r.y + r.h/2 - (from.y + from.h/2)
+		off = max(off, -off)
+		if to == nil || gap < far-near || gap < far+near && off < aside {
+			to, far, aside = r.p, gap, off
+		}
+	}
+	if to != nil {
+		w.focusPane(to)
+	}
+}
+
+// restartPane starts a new shell in the place of p, in the same folder, once
+// the user confirms it when a command runs.
+func (w *window) restartPane(p *pane) {
+	restart := func() {
+		t := p.tab
+		if w.find(t.id) == nil || !slices.Contains(t.panes(), p) {
+			return // closed meanwhile
+		}
+		dir := p.dir.Peek()
+		if !isFolder(dir) {
+			dir = w.newTabFolder()
+		}
+		added := w.newPane(t, dir)
+		if added == nil {
+			return
+		}
+		if p.zoom != 0 {
+			added.zoom = p.zoom
+			added.term.SetFont(added.font(current))
+		}
+		if t.focus.Peek() == p {
+			t.focus.Set(added)
+		}
+		t.layout.Set(t.layout.Peek().with(p, &layout{pane: added}))
+		p.term.Close()
+	}
+	if !current.ConfirmClose || !p.running.Peek() {
+		restart()
+		return
+	}
+	w.confirm("Restart this pane?", fmt.Sprintf("“%s” is still running. Restarting the pane ends it.", p.name()), "Restart Pane", restart)
+}
+
 // zoomPane has the focused pane of t take all the room, or shows the others
 // again.
 func (t *tab) zoomPane() { t.zoomed.Set(!t.zoomed.Peek() && len(t.panes()) > 1) }
@@ -350,6 +486,7 @@ func (w *window) paneMenu(m *ui.Menu, p *pane) {
 	m.Separator()
 	m.Item("Split Right").OnClick(func() { w.splitPane(p, false) })
 	m.Item("Split Down").OnClick(func() { w.splitPane(p, true) })
+	m.Item("Restart Pane").OnClick(func() { w.restartPane(p) })
 	if t := p.tab; len(t.panes()) > 1 {
 		m.Item(zoomLabel(t.zoomed.Peek())).OnClick(func() {
 			w.focusPane(p)
@@ -360,11 +497,20 @@ func (w *window) paneMenu(m *ui.Menu, p *pane) {
 	}
 }
 
-// panesView makes the panes of t, or the focused one alone while zoomed.
+// panesView makes the panes of t, each in a card of its own, or the focused
+// one alone while zoomed.
 func (w *window) panesView(t *tab) {
 	type shown struct {
 		all    *layout
 		zoomed *pane
+	}
+	// The width they share once the sidebar rests.
+	room := func() float32 {
+		width := w.c.Size().Get().Width - 2*cardMargin
+		if w.sidebar.Get() {
+			width -= w.sidebarSize()
+		}
+		return width
 	}
 	ui.DynamicOn(func() shown {
 		if t.zoomed.Get() {
@@ -373,47 +519,160 @@ func (w *window) panesView(t *tab) {
 		return shown{all: t.layout.Get()}
 	}, func(v shown) {
 		if v.zoomed != nil {
-			w.paneView(v.zoomed)
+			w.paneView(v.zoomed, room)
 			return
 		}
-		w.layoutView(v.all)
+		w.layoutView(v.all, room)
 	})
 }
 
-func (w *window) layoutView(l *layout) {
+// shareOf is how much of room, of two panes and the gap between them, the
+// first takes for percent of it. Each keeps the least that it needs.
+func shareOf(percent, room, least1, least2 float32) float32 {
+	room -= paneGap
+	return max(min(room*percent/100, room-least2), least1)
+}
+
+// layoutView makes the panes of l, which take room of the window's width.
+func (w *window) layoutView(l *layout, room func() float32) {
 	if l.pane != nil {
-		w.paneView(l.pane)
+		w.paneView(l.pane, room)
 		return
 	}
-	first, second := func() { w.layoutView(l.first) }, func() { w.layoutView(l.second) }
 	w1, h1 := l.first.room()
 	w2, h2 := l.second.room()
-	split, limits := ui.SplitPercent, ui.SplitLimits{FirstMin: w1, SecondMin: w2}
+	least1, least2, box := w1, w2, ui.Row()
 	if l.vertical {
-		split, limits = ui.SplitVerticalPercent, ui.SplitLimits{FirstMin: h1, SecondMin: h2}
+		least1, least2, box = h1, h2, ui.Column()
 	}
-	split(l.percent, first, second).Reset(50).Limits(limits).Style(fill)
-	// The divider takes the focus as the pointer drags it: what is typed
-	// next is the terminal's.
-	ui.Watch(l.percent.Get, func(_, before float32) {
-		if before != 0 {
-			w.focusTerminal()
+	side := func(in *layout, least float32, part, room func() float32) {
+		size := s.Of(s.Width(0), s.MinWidth(least), s.Height(s.Fill))
+		if l.vertical {
+			size = s.Of(s.Height(0), s.MinHeight(least), s.Width(s.Fill))
 		}
+		ui.Column().Style(size, s.Dynamic(func() s.Attr { return s.Grow(part()) })).Children(func() { w.layoutView(in, room) })
+	}
+	room1, room2 := room, room
+	if !l.vertical {
+		room1 = func() float32 { return shareOf(l.percent.Get(), room(), least1, least2) }
+		room2 = func() float32 { return room() - paneGap - room1() }
+	}
+	box.Style(fill, s.Gap(0)).Children(func() {
+		side(l.first, least1, l.percent.Get, room1)
+		var total, from float32
+		h := w.handleView(handle{
+			label: "Divider", vertical: l.vertical,
+			start: func() {
+				total = box.Bounds().W
+				if l.vertical {
+					total = box.Bounds().H
+				}
+				from = shareOf(l.percent.Peek(), total, least1, least2)
+			},
+			move: func(by float32) {
+				if total-paneGap < least1+least2 {
+					return // no room to share otherwise
+				}
+				l.percent.Set(max(min(from+by, total-paneGap-least2), least1) / (total - paneGap) * 100)
+			},
+			reset: func() { l.percent.Set(50) },
+		})
+		// It takes the gap, and over the cards a little more to grab.
+		const reach = 4
+		if l.vertical {
+			h.Style(s.Height(paneGap+2*reach), s.Width(s.Fill), s.Margin(-reach, 0, -reach, 0), s.ZIndex(1))
+		} else {
+			h.Style(s.Width(paneGap+2*reach), s.Height(s.Fill), s.Margin(0, -reach, 0, -reach), s.ZIndex(1))
+		}
+		side(l.second, least2, func() float32 { return 100 - l.percent.Get() }, room2)
 	})
 }
 
-// paneView makes the terminal of p, with its find bar.
-func (w *window) paneView(p *pane) {
+// paneView makes the card of p, room wide: its header, and its terminal with
+// the find bar.
+func (w *window) paneView(p *pane, room func() float32) {
+	over := ui.NewSignal(false)
+	w.card(func() {
+		w.paneHeader(p, over, room)
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			ui.Box().Style(s.Height(s.Fill), s.NoShrink(true), s.Dynamic(func() s.Attr {
+				if w.sliding.Get() {
+					return s.Width(max(room()-2, 0)) // the card's borders
+				}
+				return s.Width(s.Fill)
+			})).Children(func() {
+				w.terminalView(p)
+				ui.Show(p.find.open, func() { w.findBar(p) })
+			})
+		})
+	}).OnHover(func(in bool) { over.Set(in) })
+}
+
+// leads is whether p is the first of the panes that t shows, whose header
+// begins under the window's buttons while the sidebar is hidden.
+func (t *tab) leads(p *pane) bool { return t.zoomed.Get() || t.layout.Get().panes()[0] == p }
+
+// paneHeader makes the header of p's card: what runs in it, and the buttons
+// that split it, zoom it and close it. Beside others, they show on the
+// focused pane and under the pointer. A card of room too narrow for all has
+// those that close and zoom it, or none.
+func (w *window) paneHeader(p *pane, over *ui.Signal[bool], room func() float32) {
 	t := p.tab
-	// A press on a divider that does not move it leaves the focus there,
-	// until the pointer comes back.
-	ui.Box().Style(fill).OnHover(func(in bool) {
-		if in && t.split() && !w.c.FocusTakesText() && !w.c.FocusInOverlay() {
-			w.focusTerminal()
+	fits := func(buttons float32) bool {
+		left := room() - 2 - 16 - headerInset - 22 // with its icon
+		if !w.sidebar.Get() && t.leads(p) {
+			left -= w.cardLead()
 		}
-	}).Children(func() {
-		w.terminalView(p)
-		ui.Show(p.find.open, func() { w.findBar(p) })
+		return left >= buttons*(32+2)
+	}
+	focused := func() bool { return !t.split() || t.focus.Get() == p }
+	name := func() string {
+		if !t.split() {
+			return t.name()
+		}
+		return p.name()
+	}
+	w.cardHeaderView(func() bool { return t.leads(p) }, func() {
+		title := ui.Row().Style(s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Dynamic(func() s.Attr {
+			if focused() {
+				return s.TextColor(w.look().primary)
+			}
+			return s.TextColor(w.look().tertiary)
+		})).Children(func() {
+			drawIcon(p.icon, 16)
+			w.cutTooltip(w.label(name, p.dir.Get, shortPath), func() string {
+				if dir := p.dir.Get(); dir != "" && w.prefs.Get().ShowFolder {
+					return name() + "\n" + shortPath(dir)
+				}
+				return name()
+			})
+			ui.Show(func() bool { return p.branch.Get() != "" }, func() { w.branchView(p) })
+		})
+		if t.layout.Peek().pane == nil {
+			// The rest of the header drags the window.
+			title.KeepFocus().OnClick(func() { w.focusPane(p) })
+		}
+		ui.Box().Style(s.Grow(1))
+		ui.Show(func() bool { return focused() || over.Get() }, func() {
+			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Show(func() bool { return fits(4) || !t.split() }, func() {
+					w.iconButton(splitRightIcon, always("Split Right"), "⌘D", func() { w.splitPane(p, false) })
+					w.iconButton(splitDownIcon, always("Split Down"), "⇧⌘D", func() { w.splitPane(p, true) })
+				})
+				ui.Show(func() bool { return t.split() && fits(2) }, func() {
+					w.changingButton(func() *ui.SVG {
+						if t.zoomed.Get() {
+							return unzoomIcon
+						}
+						return zoomIcon
+					}, func() string { return zoomLabel(t.zoomed.Get()) }, "⇧⌘↩", func() {
+						w.focusPane(p)
+						t.zoomPane()
+					})
+					w.iconButton(closeIcon, always("Close Pane"), "⌘W", func() { w.requestClosePane(p) })
+				})
+			})
+		})
 	})
 }
 

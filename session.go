@@ -82,12 +82,19 @@ func (w *window) restore(s savedWindow) {
 		if isProject {
 			g = w.addProject(sg.Path)
 		} else if len(sg.Tabs) > 0 {
-			g = w.addGroup(sg.Name, "")
+			name := sg.Name
+			if name == "" {
+				name = w.randomName()
+			}
+			g = w.addGroup(name, "")
 			g.color.Set(sg.Color)
 		} else {
 			continue
 		}
-		for _, st := range sg.Tabs {
+		for i, st := range sg.Tabs {
+			if i > 0 && sg.Name == "" && !isProject {
+				g = w.addGroup(w.randomName(), "") // an earlier Relay had them in one without a name
+			}
 			t := w.blankTab(g)
 			l := w.restoreLayout(t, &st.Panes)
 			if l == nil {

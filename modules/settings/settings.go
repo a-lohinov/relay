@@ -109,7 +109,7 @@ type Values struct {
 	BellSound  bool
 	BellBounce bool
 
-	// HideTools hides the bar of the AI tools, and HiddenTools those it
+	// HideTools hides the rings of the AI tools, and HiddenTools those it
 	// names, a line each. ClaudeLimits shows the limits of Claude Code, to
 	// whose settings Relay adds a status line.
 	HideTools    bool

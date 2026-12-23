@@ -10,29 +10,61 @@ const (
 	emptyPadding  = 24
 	emptyGap      = 32
 	wordWidth     = 440
-	commandsWidth = 280
+	commandsWidth = 320
 	commandHeight = 32
 	commandGap    = 4
+	// recentShown is how many projects it offers, in a window at least
+	// recentHeight high.
+	recentShown  = 3
+	recentHeight = 560
 )
 
 // command is a quick command of the empty state.
 type command struct {
-	label func() string
-	keys  string
-	run   func()
+	icon  *ui.SVG
+	label string
+	// detail ends it: its keys, or the folder of a project.
+	detail string
+	run    func()
 }
 
 // emptyView is what the card shows with no tab open: RELAY in ASCII, which
-// answers the pointer, and quick commands.
+// answers the pointer, quick commands and the projects used last.
 func (w *window) emptyView() {
+	size := w.c.Size()
+	// The projects' names are in the key, for the view to follow them.
+	ui.DynamicOn(func() string {
+		key := ""
+		if size.Get().Height >= recentHeight {
+			for _, g := range w.recentProjects(recentShown) {
+				key += g.id + "\x00" + g.name.Get() + "\x00"
+			}
+		}
+		return key
+	}, func(key string) {
+		var projects []command
+		if key != "" {
+			for _, g := range w.recentProjects(recentShown) {
+				projects = append(projects, command{folderIcon, g.name.Peek(), shortPath(g.path), func() { w.newTab(g) }})
+			}
+		}
+		w.startView(projects)
+	})
+}
+
+// startView is emptyView with projects.
+func (w *window) startView(projects []command) {
 	commands := []command{
-		{always("New Tab"), "⌘T", func() { w.newTab(nil) }},
-		{always("Add Project…"), "⌘O", w.chooseProject},
-		{always("Command Palette"), "⇧⌘P", w.openPalette},
-		{w.sidebarAction, "⌘\\", w.toggleSidebar},
-		{always("Settings…"), "⌘,", showSettings},
+		{plusCircleIcon, "New Session", "⌘T", func() { w.newTab(nil) }},
+		{folderAddIcon, "Add Project…", "⌘O", w.chooseProject},
+		{commandIcon, "Command Palette", "⌘P", w.openPalette},
+		{settingsIcon, "Settings…", "⌘,", showSettings},
 	}
-	commandsHeight := float32(len(commands)*(commandHeight+commandGap) - commandGap)
+	rows := len(commands)
+	if len(projects) > 0 {
+		rows += 1 + len(projects) // with their title
+	}
+	commandsHeight := float32(rows*(commandHeight+commandGap) - commandGap)
 	field := newASCIIField()
 	full := field.word.height(wordWidth)
 
@@ -66,18 +98,33 @@ func (w *window) emptyView() {
 			ui.Box().Label(appName).Style(s.Width(1), s.Height(full), s.MinHeight(0))
 			ui.Column().Style(s.Width(commandsWidth), s.Gap(commandGap), s.NoShrink(true)).Children(func() {
 				for _, c := range commands {
-					ui.ButtonBase().Label(c.label).Style(commandItem, s.Dynamic(func() s.Attr { return idle(w.look()) })).
-						OnClick(c.run).Children(func() {
-						ui.Text(c.label).Style(s.Grow(1), s.SingleLine(true))
-						ui.Text(c.keys).Style(s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) }))
-					})
+					w.commandView(c)
+				}
+				if len(projects) == 0 {
+					return
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Height(commandHeight), s.Padding(0, 12, 4, 12), s.Align(s.End), s.NoShrink(true)).Children(func() {
+					ui.Text("Recent Projects").Role(ui.RoleHeading).Level(2).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.FixedLineHeight(16), s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) }))
+				})
+				for _, c := range projects {
+					w.commandView(c)
 				}
 			})
 		})
 }
 
-// commandItem is a quick command, as a Sidebar Item without an icon.
+// commandView makes the row of c.
+func (w *window) commandView(c command) {
+	ui.ButtonBase().Label(c.label).Style(commandItem, s.Dynamic(func() s.Attr { return idle(w.look()) })).
+		OnClick(c.run).Children(func() {
+		ui.Icon(c.icon).Style(icon16, s.NoShrink(true))
+		ui.Text(c.label).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Text(c.detail).Style(s.MinWidth(0), s.MaxWidth(150), s.SingleLine(true), s.FontWeight(s.Regular), s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) })).TruncateStart()
+	})
+}
+
+// commandItem is a quick command, as an item of the sidebar.
 var commandItem = s.Of(
-	s.Width(s.Fill), s.Height(commandHeight), s.Radius(100), s.Padding(6, 12, 6, 12), s.Gap(12), s.Align(s.Center),
+	s.Width(s.Fill), s.Height(commandHeight), s.Radius(100), s.Padding(6, 12, 6, 12), s.Gap(8), s.Align(s.Center), s.Direction(s.Horizontal),
 	s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20),
 )

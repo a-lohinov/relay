@@ -38,7 +38,7 @@ var defaults = settings.Values{
 	Translucent:   true,
 	ShowFolder:    true,
 	FontSize:      13,
-	LineHeight:    1,
+	LineHeight:    1.1,
 	Cursor:        settings.CursorBlock,
 	CursorBlink:   true,
 	ScrollbackMB:  10,
@@ -270,7 +270,26 @@ func showSettingsPage(page string) {
 	info := settingsInfo()
 	info.Tools = settingsTools()
 	info.Version = mygo.App.Version()
-	settingsWindow.Show(current, info, page, applySettings)
+	shown := current
+	settingsWindow.Show(current, info, page, func(v settings.Values) {
+		// toggleDark may have changed it since the window showed it.
+		if v.Appearance == shown.Appearance {
+			v.Appearance = current.Appearance
+		} else {
+			shown.Appearance = v.Appearance
+		}
+		applySettings(v)
+	})
+}
+
+// toggleDark has the windows go dark, or light when they are dark.
+func toggleDark() {
+	v := current
+	v.Appearance = settings.AppearanceDark
+	if mygo.Theme.IsDark() {
+		v.Appearance = settings.AppearanceLight
+	}
+	applySettings(v)
 }
 
 // settingsInfo is what the settings window shows of the system and the app.
@@ -281,24 +300,33 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 		Defaults:   defaults,
 		Libraries:  settingsLibraries(),
 		Shortcuts: []settings.Shortcut{
-			{Section: "Tabs and Windows", Label: "New Tab", Keys: "⌘T"},
-			{Section: "Tabs and Windows", Label: "New Tab in Group", Keys: "⇧⌘T"},
-			{Section: "Tabs and Windows", Label: "Close Tab", Keys: "⌥⌘W"},
-			{Section: "Tabs and Windows", Label: "New Window", Keys: "⌘N"},
-			{Section: "Tabs and Windows", Label: "Close Window", Keys: "⇧⌘W"},
-			{Section: "Tabs and Windows", Label: "Add Project", Keys: "⌘O"},
-			{Section: "Tabs and Windows", Label: "Show Previous Tab", Keys: "⇧⌘["},
-			{Section: "Tabs and Windows", Label: "Show Next Tab", Keys: "⇧⌘]"},
-			{Section: "Tabs and Windows", Label: "Move Tab Up", Keys: "⌃⇧↑"},
-			{Section: "Tabs and Windows", Label: "Move Tab Down", Keys: "⌃⇧↓"},
-			{Section: "Tabs and Windows", Label: "Go to Tab 1–8", Keys: "⌘1–⌘8"},
-			{Section: "Tabs and Windows", Label: "Go to Last Tab", Keys: "⌘9"},
+			{Section: "Sessions and Windows", Label: "New Session", Keys: "⌘T"},
+			{Section: "Sessions and Windows", Label: "New Session in Home", Keys: "⇧⌘T"},
+			{Section: "Sessions and Windows", Label: "New Session in Worktree", Keys: "⌥⌘T"},
+			{Section: "Sessions and Windows", Label: "Rename Session", Keys: "⌘R"},
+			{Section: "Sessions and Windows", Label: "Close Session", Keys: "⇧⌘W"},
+			{Section: "Sessions and Windows", Label: "New Window", Keys: "⌘N"},
+			{Section: "Sessions and Windows", Label: "Close Window", Keys: "⌥⇧⌘W"},
+			{Section: "Sessions and Windows", Label: "Add Project", Keys: "⌘O"},
+			{Section: "Sessions and Windows", Label: "Show Previous Session", Keys: "⇧⌘["},
+			{Section: "Sessions and Windows", Label: "Show Next Session", Keys: "⇧⌘]"},
+			{Section: "Sessions and Windows", Label: "Show Previous Session from a Terminal", Keys: "⌃⇧⇥"},
+			{Section: "Sessions and Windows", Label: "Show Next Session from a Terminal", Keys: "⌃⇥"},
+			{Section: "Sessions and Windows", Label: "Go to Session Needing You", Keys: "⌘J"},
+			{Section: "Sessions and Windows", Label: "Go to Session 1–9", Keys: "⌘1–⌘9"},
+			{Section: "Sessions and Windows", Label: "Move Session Up", Keys: "⌃⇧↑"},
+			{Section: "Sessions and Windows", Label: "Move Session Down", Keys: "⌃⇧↓"},
 			{Section: "Panes", Label: "Split Right", Keys: "⌘D"},
 			{Section: "Panes", Label: "Split Down", Keys: "⇧⌘D"},
 			{Section: "Panes", Label: "Zoom Pane or Show All", Keys: "⇧⌘↩"},
 			{Section: "Panes", Label: "Previous Pane", Keys: "⌘["},
 			{Section: "Panes", Label: "Next Pane", Keys: "⌘]"},
-			{Section: "Panes", Label: "Close Pane, or a Tab with One", Keys: "⌘W"},
+			{Section: "Panes", Label: "Pane Left", Keys: "⌥⌘←"},
+			{Section: "Panes", Label: "Pane Right", Keys: "⌥⌘→"},
+			{Section: "Panes", Label: "Pane Above", Keys: "⌥⌘↑"},
+			{Section: "Panes", Label: "Pane Below", Keys: "⌥⌘↓"},
+			{Section: "Panes", Label: "Restart Pane", Keys: "⇧⌘R"},
+			{Section: "Panes", Label: "Close Pane, or a Session with One", Keys: "⌘W"},
 			{Section: "Terminal", Label: "Copy", Keys: "⌘C"},
 			{Section: "Terminal", Label: "Paste", Keys: "⌘V"},
 			{Section: "Terminal", Label: "Select All", Keys: "⌘A"},
@@ -308,11 +336,13 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 			{Section: "Terminal", Label: "Clear Screen", Keys: "⌘K"},
 			{Section: "Terminal", Label: "Scroll Page Up", Keys: "⇧⇞"},
 			{Section: "Terminal", Label: "Scroll Page Down", Keys: "⇧⇟"},
-			{Section: "View", Label: "Command Palette", Keys: "⇧⌘P"},
-			{Section: "View", Label: "Show or Hide Sidebar", Keys: "⌘\\"},
+			{Section: "View", Label: "Command Palette", Keys: "⌘P"},
+			{Section: "View", Label: "Show or Hide Sidebar", Keys: "⌘B"},
+			{Section: "View", Label: "Focus Sidebar", Keys: "⇧⌘E"},
 			{Section: "View", Label: "Bigger Text", Keys: "⌘+"},
 			{Section: "View", Label: "Smaller Text", Keys: "⌘−"},
 			{Section: "View", Label: "Default Text Size", Keys: "⌘0"},
+			{Section: "View", Label: "Toggle Dark Mode", Keys: "⇧⌘L"},
 			{Section: "View", Label: "Open Settings", Keys: "⌘,"},
 		},
 	}

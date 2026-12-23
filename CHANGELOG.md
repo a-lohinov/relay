@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+A polish of the interface.
+
+- Tabs are called sessions
+- Each pane is a card of its own, with buttons to split, zoom, and close it
+- Drag the sidebar's edge to resize it, or past its least width to hide it
+- Sessions show when an agent is working, has finished, or needs you
+- Usage limits are in a Liquid Glass pill in the corner of the window
+- New shortcuts, among them ⌘P for the Command Palette, ⌘B for the sidebar, ⌘J for the session that needs you, and ⌥⌘ with the arrows for the panes. ⇧⌘W now closes the session rather than the window. Settings lists them all.
+- The Command Palette lists open sessions first
+- macOS shows the tooltips
+- Better contrast for the terminal's colors and dimmed text, and better labels for VoiceOver
+
 ## 0.1.0
 
 The first version of Relay.

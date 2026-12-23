@@ -1,41 +1,119 @@
 package main
 
 import (
-	"time"
+	"slices"
+	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"relay/modules/tips"
 )
 
-// tooltipMotion is the coming and going of what is raised.
-var tooltipMotion = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+// tooltips shows the tooltips of macOS, or is nil where it could not start.
+var tooltips tips.Tooltips
 
-// tooltipStyle is the look of tooltips, 28 high: a small raised surface in
-// the window's appearance, light in light windows and dark in dark ones.
-// It is opaque over the translucent material too, for its text to read.
-var tooltipStyle = s.Of(
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(5, 9, 5, 9), s.Radius(8),
-	s.Background(raisedColor),
-	s.BorderWidth(1), s.BorderColor(raisedBorder),
-	s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: s.LightDark(s.RGBA(0, 0, 0, 0.1), s.RGBA(0, 0, 0, 0.45))}),
-	s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(16), s.TextColor(colorPrimary),
-	ui.Animate(&ui.Transition{Animation: tooltipMotion, Opacity: true}),
-	s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
-)
-
-// tooltip gives el a tooltip of text, and of the keys that do the same,
-// dimmed after it, unless they are "".
-func tooltip(el ui.Element, text func() string, keys string) {
-	described := text
-	if keys != "" {
-		described = func() string { return text() + " (" + keys + ")" }
+func startTooltips() {
+	t, err := tips.NewTooltips()
+	if err != nil {
+		return // the labels are there for assistive technology still
 	}
-	ui.TooltipBase(el, described, func(tip ui.Element) {
-		tip.Style(tooltipStyle)
-		ui.Text(text)
-		if keys != "" {
-			ui.Text(keys).Style(s.TextColor(colorTertiary))
+	tooltips = t
+}
+
+// hint is what an element says while the pointer rests on it, "" for nothing.
+type hint struct {
+	el   ui.Element
+	text func() string
+}
+
+// hints has macOS show the hint of the innermost element under the pointer.
+type hints struct {
+	w     *window
+	under []*hint
+	shown *hint
+}
+
+func (hs *hints) enter(h *hint) {
+	if !slices.Contains(hs.under, h) {
+		hs.under = append(hs.under, h)
+	}
+	hs.update()
+}
+
+func (hs *hints) leave(h *hint) {
+	hs.under = slices.DeleteFunc(hs.under, func(o *hint) bool { return o == h })
+	hs.update()
+}
+
+func (hs *hints) update() {
+	var top *hint
+	var least float32
+	for _, h := range hs.under {
+		if !h.el.Valid() || h.text() == "" {
+			continue
 		}
+		b := h.el.Bounds()
+		if size := b.W * b.H; top == nil || size < least {
+			top, least = h, size
+		}
+	}
+	if top == hs.shown {
+		return
+	}
+	hs.shown = top
+	switch {
+	case tooltips == nil || hs.w.win == nil:
+	case top == nil:
+		tooltips.Hide()
+	default:
+		tooltips.Show(hs.w.win, top.el.Bounds(), top.text())
+	}
+}
+
+// hint gives el a tooltip of what text says as the pointer comes to it. It
+// takes el's OnHover.
+func (w *window) hint(el ui.Element, text func() string) {
+	h := &hint{el: el, text: text}
+	el.OnHover(func(in bool) {
+		if in {
+			w.hints.enter(h)
+		} else {
+			w.hints.leave(h)
+		}
+	})
+	ui.OnCleanup(func() { w.hints.leave(h) })
+}
+
+// tooltip gives a button a tooltip of its label, and of the keys that do the
+// same unless they are "".
+func (w *window) tooltip(el ui.Element, label func() string, keys string) {
+	if keys == "" {
+		w.hint(el, label)
+		return
+	}
+	el.Description(keys)
+	w.hint(el, func() string { return label() + " (" + keys + ")" })
+}
+
+// cutTooltip gives a text a tooltip of the whole of it while it is cut.
+func (w *window) cutTooltip(el ui.Element, text func() string) {
+	cut := el.Truncated()
+	w.hint(el, func() string {
+		if !cut.Peek() {
+			return ""
+		}
+		return text()
+	})
+}
+
+// tabTooltip gives a tab's row the whole of its name and folder, which the
+// sidebar may cut, and what its mark means.
+func (w *window) tabTooltip(row ui.Element, t *tab) {
+	path := func() string { return shortPath(t.focus.Get().dir.Get()) }
+	row.Description(path)
+	w.hint(row, func() string {
+		lines := []string{t.name(), path(), t.mark().String()}
+		return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), "\n")
 	})
 }
 
