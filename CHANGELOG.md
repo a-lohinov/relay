@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- ⇧⌘A copies the output of the last command, without the prompt. It is also in the Edit menu and the Command Palette.
+- A new app icon
+
 ## 0.1.1
 
 A polish of the interface.

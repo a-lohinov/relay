@@ -1,7 +1,7 @@
 {
   "name": "Relay",
   "identifier": "io.github.a-lohinov.relay",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "updates": {
     "publicKey": "Tp5HP1cUSetnP4iwJqbu3J21Dq1DzQDcctutO29vvp8=",
     "github": "a-lohinov/relay"
