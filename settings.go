@@ -328,6 +328,7 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 			{Section: "Panes", Label: "Restart Pane", Keys: "⇧⌘R"},
 			{Section: "Panes", Label: "Close Pane, or a Session with One", Keys: "⌘W"},
 			{Section: "Terminal", Label: "Copy", Keys: "⌘C"},
+			{Section: "Terminal", Label: "Copy Last Output", Keys: "⇧⌘A"},
 			{Section: "Terminal", Label: "Paste", Keys: "⌘V"},
 			{Section: "Terminal", Label: "Select All", Keys: "⌘A"},
 			{Section: "Terminal", Label: "Find", Keys: "⌘F"},

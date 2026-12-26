@@ -23,7 +23,7 @@ type commands struct {
 	bigger, smaller, actualSize                                          *mygo.MenuItem
 	previousTab, nextTab                                                 *mygo.MenuItem
 	tabs                                                                 [9]*mygo.MenuItem
-	find, findNext, findPrevious                                         *mygo.MenuItem
+	find, findNext, findPrevious, copyOutput                             *mygo.MenuItem
 }
 
 // menuBar is the app's, nil until it runs.
@@ -68,6 +68,7 @@ func newMenuBar() *commands {
 		find:         windowItem("Find…", "CmdOrCtrl+F", onPane((*window).startFind)),
 		findNext:     windowItem("Find Next", "CmdOrCtrl+G", onPane(func(_ *window, p *pane) { p.findNext(false) })),
 		findPrevious: windowItem("Find Previous", "CmdOrCtrl+Shift+G", onPane(func(_ *window, p *pane) { p.findNext(true) })),
+		copyOutput:   windowItem("Copy Last Output", "CmdOrCtrl+Shift+A", onPane((*window).copyOutput)),
 		splitRight:   windowItem("Split Right", "CmdOrCtrl+D", onPane(func(w *window, p *pane) { w.splitPane(p, false) })),
 		splitDown:    windowItem("Split Down", "CmdOrCtrl+Shift+D", onPane(func(w *window, p *pane) { w.splitPane(p, true) })),
 		zoomPane:     windowItem("Zoom Pane", "CmdOrCtrl+Shift+Enter", onTab(func(_ *window, t *tab) { t.zoomPane() })),
@@ -160,6 +161,7 @@ func newMenuBar() *commands {
 			mygo.Separator(),
 			{Role: mygo.RoleCut},
 			{Role: mygo.RoleCopy},
+			m.copyOutput,
 			{Role: mygo.RolePaste},
 			{Role: mygo.RoleDelete},
 			{Role: mygo.RoleSelectAll},
@@ -227,7 +229,7 @@ func (m *commands) update() {
 	}
 	enable(front != nil, m.newHomeTab, m.addProject, m.closePane, m.sidebar, m.palette)
 	enable(t != nil && t.focus.Peek().find.open.Peek(), m.findNext, m.findPrevious)
-	enable(t != nil, m.focusSidebar, m.find, m.closeTab, m.splitRight, m.splitDown, m.newTabInGroup, m.worktree, m.restartPane, m.renameTab, m.renameGroup, m.closeGroup, m.clear, m.actualSize, m.bigger, m.smaller)
+	enable(t != nil, m.focusSidebar, m.find, m.copyOutput, m.closeTab, m.splitRight, m.splitDown, m.newTabInGroup, m.worktree, m.restartPane, m.renameTab, m.renameGroup, m.closeGroup, m.clear, m.actualSize, m.bigger, m.smaller)
 	enable(t != nil && front.beside(t, -1) != nil, m.up)
 	enable(t != nil && front.beside(t, 1) != nil, m.down)
 	enable(n > 1, m.previousTab, m.nextTab, m.attention)

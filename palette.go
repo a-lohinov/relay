@@ -73,6 +73,7 @@ func (w *window) actions() []action {
 	if t != nil {
 		pane := t.focus.Peek()
 		add("Find…", "⌘F", searchIcon, func() { w.startFind(pane) })
+		add("Copy Last Output", "⇧⌘A", copyIcon, func() { w.copyOutput(pane) })
 		add("Clear Screen", "⌘K", clearIcon, func() { pane.term.ClearScreen() })
 		add("Split Right", "⌘D", splitRightIcon, func() { w.splitPane(pane, false) })
 		add("Split Down", "⇧⌘D", splitDownIcon, func() { w.splitPane(pane, true) })
