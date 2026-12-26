@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="128" alt="Relay's icon: a white star with eyes and a purple ring" />
+<img src="docs/images/icon.png" width="128" alt="Relay's icon: a black creature with big eyes peeking over a terminal" />
 
 # Relay
 
