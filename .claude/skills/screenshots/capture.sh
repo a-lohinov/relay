@@ -83,14 +83,12 @@ cat >"$home/.gitconfig" <<'RC'
 RC
 cat >"$home/.local/bin/claude" <<'SH'
 #!/bin/sh
-printf '\033]7501;state=working\007\n  Reading gift.go\n  Updating 2 files\n'
+printf '\033]7501;state=working:app=claude\007\n  Reading gift.go\n  Updating 2 files\n'
 sleep 600
 SH
 cat >"$home/.local/bin/codex" <<'SH'
 #!/bin/sh
-printf '\033]7501;state=working\007\n  Reviewing the timer\n'
-sleep 3
-printf '\033]7501;state=idle\007\n  Done\n'
+printf '\033]7501;state=blocked:app=codex:kind=permission\007\n  Run go test?\n'
 sleep 600
 SH
 chmod +x "$home/.local/bin/"*
@@ -168,7 +166,9 @@ def write(path, value):
         json.dump(value, f)
         f.write("\n")
 write(f"{data}/preferences.json", {
-    "settings": {"Appearance": mode, "InterfaceStyle": "classic", "AutoUpdate": False, "ClaudeLimits": True, "HiddenTools": "\n".join(hidden)},
+    "settings": {"Appearance": mode, "InterfaceStyle": "classic", "AutoUpdate": False, "KeepRunning": False,
+        "AgentNotifications": False, "CommandNotifications": False, "DockBadge": False, "MenuBarAgents": False,
+        "ClaudeLimits": True, "HiddenTools": "\n".join(hidden)},
     "projects": [{"path": project, "name": "daily-gift", "color": "Orange"}],
     "session": [{"groups": [
         {"name": "quiet-harbor", "tabs": [tab(home)]},
