@@ -168,7 +168,7 @@ def write(path, value):
         json.dump(value, f)
         f.write("\n")
 write(f"{data}/preferences.json", {
-    "settings": {"Appearance": mode, "Translucent": False, "AutoUpdate": False, "ClaudeLimits": True, "HiddenTools": "\n".join(hidden)},
+    "settings": {"Appearance": mode, "InterfaceStyle": "classic", "AutoUpdate": False, "ClaudeLimits": True, "HiddenTools": "\n".join(hidden)},
     "projects": [{"path": project, "name": "daily-gift", "color": "Orange"}],
     "session": [{"groups": [
         {"name": "quiet-harbor", "tabs": [tab(home)]},

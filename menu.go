@@ -13,17 +13,19 @@ import (
 type commands struct {
 	bar *mygo.Menu
 
-	closePane, closeTab, restartPane, clear                              *mygo.MenuItem
-	newHomeTab, worktree, attention                                      *mygo.MenuItem
-	beside                                                               [4]*mygo.MenuItem // by direction
-	splitRight, splitDown, zoomPane, previousPane, nextPane              *mygo.MenuItem
-	newTabInGroup, renameTab, renameGroup, closeGroup, up, down, palette *mygo.MenuItem
-	addProject                                                           *mygo.MenuItem
-	sidebar, focusSidebar                                                *mygo.MenuItem
-	bigger, smaller, actualSize                                          *mygo.MenuItem
-	previousTab, nextTab                                                 *mygo.MenuItem
-	tabs                                                                 [9]*mygo.MenuItem
-	find, findNext, findPrevious, copyOutput                             *mygo.MenuItem
+	closePane, closeTab, restartPane, clear                         *mygo.MenuItem
+	newHomeTab, worktree, attention, agents                         *mygo.MenuItem
+	fromTemplate, saveTemplate, previousPrompt, nextPrompt, install *mygo.MenuItem
+	removeWorktree, reopen, back, forward, equalize, movePane       *mygo.MenuItem
+	beside                                                          [4]*mygo.MenuItem // by direction
+	splitRight, splitDown, zoomPane, previousPane, nextPane         *mygo.MenuItem
+	renameTab, unread, renameGroup, closeGroup, up, down, palette   *mygo.MenuItem
+	addProject                                                      *mygo.MenuItem
+	sidebar, focusSidebar                                           *mygo.MenuItem
+	bigger, smaller, actualSize                                     *mygo.MenuItem
+	previousTab, nextTab                                            *mygo.MenuItem
+	tabs                                                            [9]*mygo.MenuItem
+	find, findNext, findPrevious, copyOutput                        *mygo.MenuItem
 }
 
 // menuBar is the app's, nil until it runs.
@@ -39,6 +41,18 @@ var lastFront *window
 // windowItem makes an item that runs fn with the focused window of Relay.
 func windowItem(label, keys string, fn func(w *window)) *mygo.MenuItem {
 	return &mygo.MenuItem{Label: label, Accelerator: keys, Click: func(_ *mygo.MenuItem, win *mygo.Window) { onFocused(win, fn) }}
+}
+
+// opening is an item that runs fn with the focused window of Relay, or opens
+// one, which has a tab, when none is.
+func opening(label, keys string, fn func(w *window)) *mygo.MenuItem {
+	return &mygo.MenuItem{Label: label, Accelerator: keys, Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+		if focused(win) == nil {
+			newWindow()
+			return
+		}
+		onFocused(win, fn)
+	}}
 }
 
 // onTab has fn run with the tab shown, if there is one.
@@ -74,7 +88,7 @@ func newMenuBar() *commands {
 		zoomPane:     windowItem("Zoom Pane", "CmdOrCtrl+Shift+Enter", onTab(func(_ *window, t *tab) { t.zoomPane() })),
 		previousPane: windowItem("Previous Pane", "CmdOrCtrl+[", onTab(func(w *window, t *tab) { w.stepPane(t, -1) })),
 		nextPane:     windowItem("Next Pane", "CmdOrCtrl+]", onTab(func(w *window, t *tab) { w.stepPane(t, 1) })),
-		closeTab:     windowItem("Close Session", "CmdOrCtrl+Shift+W", onTab(func(w *window, t *tab) { w.requestClose(t.id) })),
+		closeTab:     windowItem("Close Tab", "CmdOrCtrl+Shift+W", onTab(func(w *window, t *tab) { w.requestClose(t.id) })),
 		// The pane, the tab with its last one, or the window with no tabs.
 		closePane: windowItem("Close", "CmdOrCtrl+W", func(w *window) {
 			if t := w.find(w.selected.Peek()); t != nil {
@@ -83,35 +97,48 @@ func newMenuBar() *commands {
 				w.win.Close()
 			}
 		}),
-		clear:         windowItem("Clear Screen", "CmdOrCtrl+K", onPane(func(_ *window, p *pane) { p.term.ClearScreen() })),
-		newHomeTab:    windowItem("New Session in Home", "CmdOrCtrl+Shift+T", (*window).newHomeTab),
-		worktree:      windowItem("New Session in Worktree…", "CmdOrCtrl+Alt+T", (*window).chooseWorktree),
-		attention:     windowItem("Go to Session Needing You", "CmdOrCtrl+J", (*window).showNeedy),
-		restartPane:   windowItem("Restart Pane", "CmdOrCtrl+Shift+R", onPane((*window).restartPane)),
-		newTabInGroup: windowItem("New Session in Group", "", onGroup((*window).newTab)),
-		renameTab:     windowItem("Rename Session", "CmdOrCtrl+R", onTab((*window).startRenaming)),
-		up:            windowItem("Move Session Up", "Ctrl+Shift+Up", onTab(func(w *window, t *tab) { w.shiftTab(t, -1) })),
-		down:          windowItem("Move Session Down", "Ctrl+Shift+Down", onTab(func(w *window, t *tab) { w.shiftTab(t, 1) })),
-		palette:       windowItem("Command Palette…", "CmdOrCtrl+P", (*window).openPalette),
-		renameGroup: windowItem("Rename Group", "", onGroup(func(w *window, g *group) {
-			w.setSidebar(true) // where the field is
-			g.renaming.Set(true)
+		clear:          windowItem("Clear Screen", "CmdOrCtrl+K", onPane(func(_ *window, p *pane) { p.clear() })),
+		newHomeTab:     windowItem("New Tab in Home", "", (*window).newHomeTab),
+		reopen:         windowItem("Reopen Closed", "CmdOrCtrl+Shift+T", (*window).reopen),
+		back:           windowItem("Back", "Ctrl+CmdOrCtrl+Left", func(w *window) { w.goBack(-1) }),
+		forward:        windowItem("Forward", "Ctrl+CmdOrCtrl+Right", func(w *window) { w.goBack(1) }),
+		equalize:       windowItem("Equalize Pane Sizes", "Ctrl+CmdOrCtrl+=", onTab(func(_ *window, t *tab) { t.equalizePanes() })),
+		movePane:       windowItem("Move Pane to…", "", onPane((*window).chooseMove)),
+		worktree:       windowItem("New Tab in Worktree…", "CmdOrCtrl+Alt+T", (*window).chooseWorktree),
+		removeWorktree: windowItem("Remove Worktree…", "", onPane((*window).removeShown)),
+		fromTemplate:   windowItem("New Tab from Template…", "CmdOrCtrl+Alt+N", (*window).chooseTemplate),
+		saveTemplate:   windowItem("Save Tab as Template…", "", onTab((*window).startTemplate)),
+		// ⌘↑ and ⌘↓ do the same in a terminal: elsewhere they are the field's.
+		previousPrompt: windowItem("Previous Prompt", "CmdOrCtrl+Shift+Up", onPane(func(w *window, p *pane) { w.jump(p, false) })),
+		nextPrompt:     windowItem("Next Prompt", "CmdOrCtrl+Shift+Down", onPane(func(w *window, p *pane) { w.jump(p, true) })),
+		install:        windowItem("Install “"+commandName()+"” Command…", "", (*window).installCommand),
+		attention:      windowItem("Go to Tab Needing You", "CmdOrCtrl+J", (*window).showNeedy),
+		agents:         &mygo.MenuItem{Label: "Show Agents", Accelerator: "CmdOrCtrl+Shift+J", Click: func(*mygo.MenuItem, *mygo.Window) { showAgents(false) }},
+		restartPane:    windowItem("Restart Pane", "CmdOrCtrl+Shift+R", onPane((*window).restartPane)),
+		unread: windowItem("Mark as Unread", "CmdOrCtrl+Alt+U", onTab(func(_ *window, t *tab) {
+			toggleUnread(t)
+			menuBar.update()
 		})),
-		closeGroup:   windowItem("Close Sessions in Group", "", onGroup((*window).closeTabsOf)),
+		renameTab:    windowItem("Rename Tab…", "CmdOrCtrl+R", onTab((*window).startRenaming)),
+		up:           windowItem("Move Tab Up", "Ctrl+Shift+Up", onTab(func(w *window, t *tab) { w.shiftTab(t, -1) })),
+		down:         windowItem("Move Tab Down", "Ctrl+Shift+Down", onTab(func(w *window, t *tab) { w.shiftTab(t, 1) })),
+		palette:      windowItem("Command Palette…", "CmdOrCtrl+P", (*window).openPalette),
+		renameGroup:  windowItem("Rename Session…", "", onGroup((*window).startRenamingGroup)),
+		closeGroup:   windowItem("Close Session", "", onGroup((*window).closeTabsOf)),
 		sidebar:      windowItem("Hide Sidebar", "CmdOrCtrl+B", (*window).toggleSidebar),
 		focusSidebar: windowItem("Focus Sidebar", "CmdOrCtrl+Shift+E", (*window).focusSidebar),
 		actualSize:   windowItem("Default Text Size", "CmdOrCtrl+0", onPane(func(_ *window, p *pane) { p.zoomBy(0) })),
 		bigger:       windowItem("Bigger", "CmdOrCtrl+Plus", onPane(func(_ *window, p *pane) { p.zoomBy(1) })),
 		smaller:      windowItem("Smaller", "CmdOrCtrl+-", onPane(func(_ *window, p *pane) { p.zoomBy(-1) })),
-		previousTab:  windowItem("Show Previous Session", "CmdOrCtrl+Shift+[", func(w *window) { w.step(-1) }),
-		nextTab:      windowItem("Show Next Session", "CmdOrCtrl+Shift+]", func(w *window) { w.step(1) }),
+		previousTab:  windowItem("Show Previous Tab", "CmdOrCtrl+Shift+[", func(w *window) { w.step(-1) }),
+		nextTab:      windowItem("Show Next Tab", "CmdOrCtrl+Shift+]", func(w *window) { w.step(1) }),
 	}
 	for d, it := range []struct{ label, key string }{toLeft: {"Pane Left", "Left"}, toRight: {"Pane Right", "Right"}, above: {"Pane Above", "Up"}, below: {"Pane Below", "Down"}} {
 		m.beside[d] = windowItem(it.label, "CmdOrCtrl+Alt+"+it.key, onTab(func(w *window, t *tab) { w.focusToward(t, direction(d)) }))
 	}
 	var tabs []*mygo.MenuItem
 	for i := range m.tabs {
-		m.tabs[i] = windowItem(fmt.Sprint("Session ", i+1), fmt.Sprint("CmdOrCtrl+", i+1), func(w *window) { w.showTab(i) })
+		m.tabs[i] = windowItem(fmt.Sprint("Tab ", i+1), fmt.Sprint("CmdOrCtrl+", i+1), func(w *window) { w.showTab(i) })
 		tabs = append(tabs, m.tabs[i])
 	}
 	m.bar = mygo.NewMenu([]*mygo.MenuItem{
@@ -120,6 +147,7 @@ func newMenuBar() *commands {
 			updater.MenuItem(),
 			mygo.Separator(),
 			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { showSettings() }},
+			m.install,
 			mygo.Separator(),
 			{Role: mygo.RoleServices},
 			mygo.Separator(),
@@ -128,19 +156,16 @@ func newMenuBar() *commands {
 			{Role: mygo.RoleUnhide},
 			mygo.Separator(),
 			{Role: mygo.RoleQuit},
+			{Label: "Quit and End All Programs", Accelerator: "CmdOrCtrl+Alt+Q", Click: func(*mygo.MenuItem, *mygo.Window) { quitAll() }},
 		}},
 		{Label: "Shell", Submenu: []*mygo.MenuItem{
-			{Label: "New Session", Accelerator: "CmdOrCtrl+T", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
-				if focused(win) == nil {
-					newWindow()
-					return
-				}
-				onFocused(win, func(w *window) { w.newTab(nil) })
-			}},
-			{Label: "New Window", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) { newWindow() }},
+			opening("New Tab", "CmdOrCtrl+T", func(w *window) { w.newTab(nil) }),
+			opening("New Session", "CmdOrCtrl+N", (*window).newSession),
+			{Label: "New Window", Accelerator: "CmdOrCtrl+Shift+N", Click: func(*mygo.MenuItem, *mygo.Window) { newWindow() }},
+			m.reopen,
 			m.newHomeTab,
-			m.newTabInGroup,
 			m.worktree,
+			m.fromTemplate,
 			m.addProject,
 			mygo.Separator(),
 			m.splitRight,
@@ -148,11 +173,13 @@ func newMenuBar() *commands {
 			mygo.Separator(),
 			m.renameTab,
 			m.renameGroup,
+			m.saveTemplate,
 			m.restartPane,
 			mygo.Separator(),
 			m.closePane,
 			m.closeTab,
 			m.closeGroup,
+			m.removeWorktree,
 			{Label: "Close Window", Role: mygo.RoleClose, Accelerator: "CmdOrCtrl+Alt+Shift+W"},
 		}},
 		{Role: mygo.RoleEditMenu, Submenu: []*mygo.MenuItem{
@@ -177,6 +204,8 @@ func newMenuBar() *commands {
 			m.bigger,
 			m.smaller,
 			mygo.Separator(),
+			m.previousPrompt,
+			m.nextPrompt,
 			m.clear,
 			{Label: "Toggle Dark Mode", Accelerator: "CmdOrCtrl+Shift+L", Click: func(*mygo.MenuItem, *mygo.Window) { toggleDark() }},
 			mygo.Separator(),
@@ -193,13 +222,19 @@ func newMenuBar() *commands {
 			m.beside[toRight],
 			m.beside[above],
 			m.beside[below],
+			m.equalize,
+			m.movePane,
 			mygo.Separator(),
+			m.back,
+			m.forward,
 			m.previousTab,
 			m.nextTab,
 			m.attention,
-			{Label: "Go to Session", Submenu: tabs},
+			m.agents,
+			{Label: "Go to Tab", Submenu: tabs},
 			m.up,
 			m.down,
+			m.unread,
 			mygo.Separator(),
 			{Role: mygo.RoleFront},
 		}},
@@ -227,9 +262,9 @@ func (m *commands) update() {
 	if front != nil {
 		t, n, sidebar = front.find(front.selected.Peek()), len(front.tabs.Peek()), front.sidebar.Peek()
 	}
-	enable(front != nil, m.newHomeTab, m.addProject, m.closePane, m.sidebar, m.palette)
+	enable(front != nil, m.newHomeTab, m.fromTemplate, m.install, m.addProject, m.closePane, m.sidebar, m.palette)
 	enable(t != nil && t.focus.Peek().find.open.Peek(), m.findNext, m.findPrevious)
-	enable(t != nil, m.focusSidebar, m.find, m.copyOutput, m.closeTab, m.splitRight, m.splitDown, m.newTabInGroup, m.worktree, m.restartPane, m.renameTab, m.renameGroup, m.closeGroup, m.clear, m.actualSize, m.bigger, m.smaller)
+	enable(t != nil, m.focusSidebar, m.find, m.copyOutput, m.closeTab, m.splitRight, m.splitDown, m.unread, m.worktree, m.removeWorktree, m.restartPane, m.renameTab, m.renameGroup, m.closeGroup, m.saveTemplate, m.previousPrompt, m.nextPrompt, m.clear, m.actualSize, m.bigger, m.smaller)
 	enable(t != nil && front.beside(t, -1) != nil, m.up)
 	enable(t != nil && front.beside(t, 1) != nil, m.down)
 	enable(n > 1, m.previousTab, m.nextTab, m.attention)
@@ -237,7 +272,11 @@ func (m *commands) update() {
 		enable(i < n, it)
 	}
 	split := t != nil && len(t.panes()) > 1
-	enable(split, m.zoomPane, m.previousPane, m.nextPane)
+	enable(split, m.zoomPane, m.previousPane, m.nextPane, m.equalize)
+	enable(split || n > 1, m.movePane)
+	enable(front != nil && front.canReopen(), m.reopen)
+	enable(front != nil && front.placeBeside(-1) >= 0, m.back)
+	enable(front != nil && front.placeBeside(1) >= 0, m.forward)
 	enable(split, m.beside[:]...)
 	label := func(it *mygo.MenuItem, label string) {
 		if it.Label != label {
@@ -246,6 +285,9 @@ func (m *commands) update() {
 	}
 	label(m.sidebar, sidebarLabel(sidebar))
 	label(m.zoomPane, zoomLabel(split && t.zoomed.Peek()))
+	if t != nil {
+		label(m.unread, unreadLabel(t))
+	}
 	if split {
 		label(m.closePane, "Close Pane")
 	} else {
@@ -273,7 +315,7 @@ func (w *window) showNeedy() {
 	var needy *tab
 	for n := 1; n <= len(tabs); n++ {
 		t := tabs[(i+n)%len(tabs)]
-		if t.id != w.selected.Peek() && t.mark() >= markUnread && (needy == nil || t.mark() > needy.mark()) {
+		if t.id != w.selected.Peek() && t.needsUser() && (needy == nil || t.mark() > needy.mark()) {
 			needy = t
 		}
 	}
@@ -282,7 +324,7 @@ func (w *window) showNeedy() {
 		return
 	}
 	for _, p := range needy.panes() {
-		if p.state.Peek() == agentBlocked {
+		if p.report.Peek().state == agentBlocked {
 			needy.focus.Set(p)
 			break
 		}

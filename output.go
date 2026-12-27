@@ -3,7 +3,6 @@ package main
 import (
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
@@ -24,35 +23,13 @@ func (w *window) copyOutput(p *pane) {
 
 // output is the text that copyOutput copies, or "".
 func (p *pane) output() string {
-	st, view := p.term.ShellStatus(), p.term.Viewport()
+	st := p.shellStatus()
 	running := st.Phase == terminal.ShellRunning
-	if view.Alt {
+	frame, _, _ := p.frame()
+	if frame == "" {
 		return ""
 	}
-	// Of what the terminal gives, only a Mirror's frame has the marks of
-	// the prompts.
-	m, err := p.term.NewMirror()
-	if err != nil {
-		return ""
-	}
-	defer m.Close()
-	frame, due := m.Frame()
-	for range 10 {
-		if !due {
-			break
-		}
-		time.Sleep(5 * time.Millisecond) // a program is amid drawing
-		frame, due = m.Frame()
-	}
-	// The frame leaves the terminal at its end, and takes the record of what
-	// changed from the view, which a new theme has read everything again.
-	if !view.AtBottom {
-		p.term.ScrollToRow(view.Top)
-	}
-	light, dark := themes(current)
-	sameLight, sameDark := *light, *dark
-	p.term.SetTheme(&sameLight, &sameDark)
-	return lastOutput(string(frame), running, running || st.HasExitCode)
+	return lastOutput(frame, running, running || st.HasExitCode)
 }
 
 var (
@@ -60,6 +37,8 @@ var (
 	// or P after the text of one that a wide character starts, then D at
 	// the row's end. Those with k=c are of a prompt's further rows.
 	promptMark = regexp.MustCompile(`\x1b\]133;([APD])([^\a]*)\a`)
+	// promptStart is one of a prompt's first row.
+	promptStart = regexp.MustCompile(`\x1b\]133;[AP]\a`)
 	// noNewline is the mark that zsh puts after output without a newline at
 	// its end, and the blanks after it.
 	noNewline = regexp.MustCompile(`\x1b\[0;1;7[;:\d]*m[%#]\x1b\[0m +`)

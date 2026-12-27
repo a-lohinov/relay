@@ -1,18 +1,15 @@
 {
   "name": "Relay",
   "identifier": "io.github.a-lohinov.relay",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "updates": {
     "publicKey": "Tp5HP1cUSetnP4iwJqbu3J21Dq1DzQDcctutO29vvp8=",
     "github": "a-lohinov/relay"
   },
+  "urlSchemes": [
+    "relay"
+  ],
   "out": "build",
-  "ios": {
-    "minimumSystemVersion": "17.0"
-  },
-  "android": {
-    "minSdk": 26
-  },
   "macos": {
     "icon": "AppIcon.icon",
     "minimumSystemVersion": "14.0",

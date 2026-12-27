@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/preferences"
@@ -29,40 +30,70 @@ const (
 
 // defaults are the settings until the user changes them.
 var defaults = settings.Values{
-	RestoreTabs:   true,
-	TabAtLaunch:   true,
-	AutoUpdate:    true,
-	Folder:        settings.FolderHome,
-	ConfirmClose:  true,
-	Appearance:    settings.AppearanceSystem,
-	Translucent:   true,
-	ShowFolder:    true,
-	FontSize:      13,
-	LineHeight:    1.1,
-	Cursor:        settings.CursorBlock,
-	CursorBlink:   true,
-	ScrollbackMB:  10,
-	ScrollSpeed:   1,
-	RightClick:    settings.RightClickMenu,
-	ClipboardRead: settings.ClipboardReadAsk,
-	Notifications: true,
-	BellSound:     true,
-	BellBounce:    true,
+	RestoreTabs:          true,
+	RestoreAgents:        true,
+	KeepRunning:          true,
+	TabAtLaunch:          true,
+	AutoUpdate:           true,
+	UpdateUnseen:         true,
+	AgentControl:         settings.AgentControlOwn,
+	Folder:               settings.FolderHome,
+	ConfirmClose:         true,
+	Appearance:           settings.AppearanceSystem,
+	InterfaceStyle:       settings.InterfaceStyleGlass,
+	ShowFolder:           true,
+	FontSize:             13,
+	LineHeight:           1.1,
+	Cursor:               settings.CursorBlock,
+	CursorBlink:          true,
+	ScrollbackMB:         10,
+	ScrollSpeed:          1,
+	RightClick:           settings.RightClickMenu,
+	ClipboardRead:        settings.ClipboardReadAsk,
+	Notifications:        true,
+	CommandNotifications: true,
+	AgentNotifications:   true,
+	DockBadge:            true,
+	MenuBarAgents:        true,
+	BellSound:            true,
+	BellBounce:           true,
 }
 
 // current is the settings in effect. Main thread only.
 var current = defaults
 
+// wasOpaque is whether the user had turned the translucent background off,
+// a setting of its own before the interface styles took it over: what they
+// saved since has no such setting any more.
+func wasOpaque() bool {
+	saved := struct {
+		Translucent    *bool
+		InterfaceStyle string
+	}{}
+	preferences.Get(settingsKey, &saved)
+	if saved.Translucent == nil && saved.InterfaceStyle == "" {
+		translucent := true
+		preferences.Get(translucentKey, &translucent)
+		return !translucent
+	}
+	return saved.Translucent != nil && !*saved.Translucent
+}
+
 // loadSettings returns the settings the user chose.
 func loadSettings() settings.Values {
 	v := defaults
 	preferences.Get(appearanceKey, &v.Appearance)
-	preferences.Get(translucentKey, &v.Translucent)
 	preferences.Get(settingsKey, &v)
 	switch v.Appearance {
 	case settings.AppearanceSystem, settings.AppearanceLight, settings.AppearanceDark:
 	default:
 		v.Appearance = settings.AppearanceSystem
+	}
+	if v.InterfaceStyle != settings.InterfaceStyleClassic {
+		v.InterfaceStyle = settings.InterfaceStyleGlass
+	}
+	if wasOpaque() {
+		v.InterfaceStyle = settings.InterfaceStyleClassic
 	}
 	v.FontSize = min(max(v.FontSize, 8), 32)
 	v.LineHeight = min(max(v.LineHeight, 1), 2)
@@ -92,10 +123,34 @@ func applySettings(v settings.Values) {
 	if v.AutoUpdate != old.AutoUpdate {
 		updater.SetAutomaticChecks(v.AutoUpdate)
 	}
+	if updatesUnseen(v) != updatesUnseen(old) {
+		updater.SetAutomaticDownloads(updatesUnseen(v))
+	}
 	if v.ClaudeLimits != old.ClaudeLimits {
 		if err := connectClaude(v.ClaudeLimits); err != nil {
 			v.ClaudeLimits = old.ClaudeLimits
 			go showError("Relay can’t change Claude Code’s status line", err)
+			defer showSettings()
+		}
+	}
+	if v.Hotkey != old.Hotkey {
+		if err := setHotkey(old.Hotkey, v.Hotkey, toggleRelay); err != nil {
+			v.Hotkey = old.Hotkey
+			go showError("Relay can’t use this shortcut", err)
+			defer showSettings()
+		}
+	}
+	if v.QuickHotkey != old.QuickHotkey {
+		if err := setHotkey(old.QuickHotkey, v.QuickHotkey, toggleQuick); err != nil {
+			v.QuickHotkey = old.QuickHotkey
+			go showError("Relay can’t use this shortcut", err)
+			defer showSettings()
+		}
+	}
+	if v.AgentSkill != old.AgentSkill {
+		if err := teachAgents(v.AgentSkill); err != nil {
+			v.AgentSkill = old.AgentSkill
+			go showError("Relay can’t change the skill", err)
 			defer showSettings()
 		}
 	}
@@ -108,9 +163,15 @@ func applySettings(v settings.Values) {
 	if v.OptionAsAlt != old.OptionAsAlt && shortcuts != nil {
 		shortcuts.SetOptionAsAlt(v.OptionAsAlt)
 	}
+	if v.DockBadge != old.DockBadge {
+		updateBadge()
+	}
+	if v.MenuBarAgents != old.MenuBarAgents {
+		updateTray(agentRows(allWindows(nil)), time.Now())
+	}
 	for win, w := range windows {
-		if v.Translucent != old.Translucent {
-			win.SetVibrancy(material(v.Translucent))
+		if v.InterfaceStyle != old.InterfaceStyle {
+			win.SetVibrancy(material(v.InterfaceStyle))
 		}
 		win.Update(func() {
 			w.prefs.Set(v)
@@ -207,9 +268,10 @@ func rightClick(v settings.Values) terminal.RightClickAction {
 	return terminal.RightClickContextMenu
 }
 
-// material is the material behind the windows.
-func material(translucent bool) mygo.Vibrancy {
-	if translucent {
+// material is the material behind the windows: the desktop, blurred, shows
+// through those of glass.
+func material(style settings.InterfaceStyle) mygo.Vibrancy {
+	if style == settings.InterfaceStyleGlass {
 		return mygo.VibrancySidebar
 	}
 	return mygo.VibrancyNone
@@ -300,25 +362,32 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 		Defaults:   defaults,
 		Libraries:  settingsLibraries(),
 		Shortcuts: []settings.Shortcut{
-			{Section: "Sessions and Windows", Label: "New Session", Keys: "⌘T"},
-			{Section: "Sessions and Windows", Label: "New Session in Home", Keys: "⇧⌘T"},
-			{Section: "Sessions and Windows", Label: "New Session in Worktree", Keys: "⌥⌘T"},
-			{Section: "Sessions and Windows", Label: "Rename Session", Keys: "⌘R"},
-			{Section: "Sessions and Windows", Label: "Close Session", Keys: "⇧⌘W"},
-			{Section: "Sessions and Windows", Label: "New Window", Keys: "⌘N"},
-			{Section: "Sessions and Windows", Label: "Close Window", Keys: "⌥⇧⌘W"},
-			{Section: "Sessions and Windows", Label: "Add Project", Keys: "⌘O"},
-			{Section: "Sessions and Windows", Label: "Show Previous Session", Keys: "⇧⌘["},
-			{Section: "Sessions and Windows", Label: "Show Next Session", Keys: "⇧⌘]"},
-			{Section: "Sessions and Windows", Label: "Show Previous Session from a Terminal", Keys: "⌃⇧⇥"},
-			{Section: "Sessions and Windows", Label: "Show Next Session from a Terminal", Keys: "⌃⇥"},
-			{Section: "Sessions and Windows", Label: "Go to Session Needing You", Keys: "⌘J"},
-			{Section: "Sessions and Windows", Label: "Go to Session 1–9", Keys: "⌘1–⌘9"},
-			{Section: "Sessions and Windows", Label: "Move Session Up", Keys: "⌃⇧↑"},
-			{Section: "Sessions and Windows", Label: "Move Session Down", Keys: "⌃⇧↓"},
+			{Section: "Tabs and Windows", Label: "New Tab", Keys: "⌘T"},
+			{Section: "Tabs and Windows", Label: "New Session", Keys: "⌘N"},
+			{Section: "Tabs and Windows", Label: "Reopen Closed Tab or Pane", Keys: "⇧⌘T"},
+			{Section: "Tabs and Windows", Label: "New Tab in Worktree", Keys: "⌥⌘T"},
+			{Section: "Tabs and Windows", Label: "New Tab from Template", Keys: "⌥⌘N"},
+			{Section: "Tabs and Windows", Label: "Rename Tab", Keys: "⌘R"},
+			{Section: "Tabs and Windows", Label: "Close Tab", Keys: "⇧⌘W"},
+			{Section: "Tabs and Windows", Label: "New Window", Keys: "⇧⌘N"},
+			{Section: "Tabs and Windows", Label: "Close Window", Keys: "⌥⇧⌘W"},
+			{Section: "Tabs and Windows", Label: "Add Project", Keys: "⌘O"},
+			{Section: "Tabs and Windows", Label: "Show Previous Tab", Keys: "⇧⌘["},
+			{Section: "Tabs and Windows", Label: "Show Next Tab", Keys: "⇧⌘]"},
+			{Section: "Tabs and Windows", Label: "Show Previous Tab from a Terminal", Keys: "⌃⇧⇥"},
+			{Section: "Tabs and Windows", Label: "Show Next Tab from a Terminal", Keys: "⌃⇥"},
+			{Section: "Tabs and Windows", Label: "Go to Tab Needing You", Keys: "⌘J"},
+			{Section: "Tabs and Windows", Label: "Show Agents", Keys: "⇧⌘J"},
+			{Section: "Tabs and Windows", Label: "Mark as Unread", Keys: "⌥⌘U"},
+			{Section: "Tabs and Windows", Label: "Go to Tab 1–9", Keys: "⌘1–⌘9"},
+			{Section: "Tabs and Windows", Label: "Move Tab Up", Keys: "⌃⇧↑"},
+			{Section: "Tabs and Windows", Label: "Move Tab Down", Keys: "⌃⇧↓"},
 			{Section: "Panes", Label: "Split Right", Keys: "⌘D"},
 			{Section: "Panes", Label: "Split Down", Keys: "⇧⌘D"},
 			{Section: "Panes", Label: "Zoom Pane or Show All", Keys: "⇧⌘↩"},
+			{Section: "Panes", Label: "Equalize Pane Sizes", Keys: "⌃⌘="},
+			{Section: "Panes", Label: "Back to the Last Pane", Keys: "⌃⌘←"},
+			{Section: "Panes", Label: "Forward", Keys: "⌃⌘→"},
 			{Section: "Panes", Label: "Previous Pane", Keys: "⌘["},
 			{Section: "Panes", Label: "Next Pane", Keys: "⌘]"},
 			{Section: "Panes", Label: "Pane Left", Keys: "⌥⌘←"},
@@ -326,7 +395,7 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 			{Section: "Panes", Label: "Pane Above", Keys: "⌥⌘↑"},
 			{Section: "Panes", Label: "Pane Below", Keys: "⌥⌘↓"},
 			{Section: "Panes", Label: "Restart Pane", Keys: "⇧⌘R"},
-			{Section: "Panes", Label: "Close Pane, or a Session with One", Keys: "⌘W"},
+			{Section: "Panes", Label: "Close Pane, or a Tab with One", Keys: "⌘W"},
 			{Section: "Terminal", Label: "Copy", Keys: "⌘C"},
 			{Section: "Terminal", Label: "Copy Last Output", Keys: "⇧⌘A"},
 			{Section: "Terminal", Label: "Paste", Keys: "⌘V"},
@@ -334,6 +403,8 @@ var settingsInfo = sync.OnceValue(func() settings.Info {
 			{Section: "Terminal", Label: "Find", Keys: "⌘F"},
 			{Section: "Terminal", Label: "Find Next", Keys: "⌘G"},
 			{Section: "Terminal", Label: "Find Previous", Keys: "⇧⌘G"},
+			{Section: "Terminal", Label: "Previous Prompt", Keys: "⇧⌘↑"},
+			{Section: "Terminal", Label: "Next Prompt", Keys: "⇧⌘↓"},
 			{Section: "Terminal", Label: "Clear Screen", Keys: "⌘K"},
 			{Section: "Terminal", Label: "Scroll Page Up", Keys: "⇧⇞"},
 			{Section: "Terminal", Label: "Scroll Page Down", Keys: "⇧⇟"},

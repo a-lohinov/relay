@@ -28,6 +28,8 @@ type group struct {
 	color *ui.Signal[string]
 	// renaming shows a field in place of the name.
 	renaming *ui.Signal[bool]
+	// row is its title in the sidebar.
+	row ui.Element
 }
 
 func (g *group) isProject() bool { return g.path != "" }
@@ -74,14 +76,9 @@ func (w *window) ordered() []*tab {
 
 // moveTab moves t to the end of g. The shell stays in the folder it is in.
 func (w *window) moveTab(t *tab, g *group) {
-	if t.group == g {
-		return
+	if t.group != g {
+		w.placeTab(t, g, nil)
 	}
-	t.group = g
-	g.open.Set(true)
-	rest := slices.DeleteFunc(slices.Clone(w.tabs.Peek()), func(o *tab) bool { return o == t })
-	w.tabs.Set(append(rest, t))
-	w.dropEmptyGroups()
 }
 
 // beside returns the tab that t trades places with to move by n in its
@@ -104,6 +101,7 @@ func (w *window) shiftTab(t *tab, n int) {
 	tabs := slices.Clone(w.tabs.Peek())
 	i, j := slices.Index(tabs, t), slices.Index(tabs, other)
 	tabs[i], tabs[j] = tabs[j], tabs[i]
+	w.trade()
 	w.tabs.Set(tabs)
 }
 
@@ -121,14 +119,7 @@ func (w *window) shiftGroup(g *group, n int) {
 	groups := slices.Clone(w.groups.Peek())
 	i := slices.Index(groups, g)
 	groups[i], groups[i+n] = groups[i+n], groups[i]
-	w.groups.Set(groups)
-	// Projects come back in this order.
-	place := func(p project) int {
-		return slices.IndexFunc(groups, func(g *group) bool { return g.path == p.Path })
-	}
-	saved := loadProjects()
-	slices.SortStableFunc(saved, func(a, b project) int { return place(a) - place(b) })
-	saveProjects(saved)
+	w.orderGroups(groups)
 }
 
 // groupTab puts t in a group of its own, whose name the user can type.
@@ -204,7 +195,7 @@ func (w *window) closeTabsOf(g *group) {
 		closeAll()
 		return
 	}
-	w.confirm("Close all sessions in “"+g.name.Peek()+"”?", stillRunning(busy, "Closing the sessions"), "Close Sessions", closeAll)
+	w.confirm("Close all tabs in “"+g.name.Peek()+"”?", stillRunning(busy, "Closing the tabs"), "Close Tabs", closeAll)
 }
 
 // rename names g, unless name is blank.
@@ -232,7 +223,7 @@ func (w *window) chooseProject() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: w.win, Directory: true, Multiple: true, CreateDirectories: true,
-			ButtonLabel: "Add Project", Message: "Choose a folder. New sessions in the project open there.",
+			ButtonLabel: "Add Project", Message: "Choose a folder. New tabs in the project open there.",
 		})
 		w.c.Post(func() {
 			if err != nil {
@@ -318,12 +309,12 @@ var groupColors = []struct {
 	name  string
 	color s.Color
 }{
-	{"Red", s.LightDark(s.Hex("#e5484d"), s.Hex("#ff6369"))},
-	{"Orange", s.LightDark(s.Hex("#f76b15"), s.Hex("#ff8b3e"))},
-	{"Yellow", s.LightDark(s.Hex("#d9a400"), s.Hex("#ffc53d"))},
-	{"Green", s.LightDark(s.Hex("#30a46c"), s.Hex("#3dd68c"))},
-	{"Blue", s.LightDark(s.Hex("#0090ff"), s.Hex("#3b9eff"))},
-	{"Purple", s.LightDark(s.Hex("#8e4ec6"), s.Hex("#bf7af0"))},
+	{"Red", s.LightDark(s.Hex("#b8242a"), s.Hex("#ff6369"))},
+	{"Orange", s.LightDark(s.Hex("#a84300"), s.Hex("#ff8b3e"))},
+	{"Yellow", s.LightDark(s.Hex("#7d5700"), s.Hex("#ffc53d"))},
+	{"Green", s.LightDark(s.Hex("#136c45"), s.Hex("#3dd68c"))},
+	{"Blue", s.LightDark(s.Hex("#005bbd"), s.Hex("#3b9eff"))},
+	{"Purple", s.LightDark(s.Hex("#793aaf"), s.Hex("#bf7af0"))},
 }
 
 // paint gives g a color, or none for "".
@@ -351,40 +342,65 @@ func showInFinder(path string) {
 
 func pinLabel(t *tab) string {
 	if t.pinned.Peek() {
-		return "Unpin Session"
+		return "Unpin Tab"
 	}
-	return "Pin Session"
+	return "Pin Tab"
 }
 
 func muteLabel(t *tab) string {
 	if t.muted.Peek() {
-		return "Unmute Session"
+		return "Unmute Tab"
 	}
-	return "Mute Session"
+	return "Mute Tab"
 }
 
 // pin keeps t above the other tabs of its group, or lets it go.
 func (w *window) pin(t *tab) {
+	w.trade()
 	t.pinned.Set(!t.pinned.Peek())
 	w.tabs.Set(slices.Clone(w.tabs.Peek()))
 }
 
+// toggleUnread marks t as unread, or as read when it is.
+func toggleUnread(t *tab) { t.unread.Set(!t.unread.Peek()) }
+
+func unreadLabel(t *tab) string {
+	if t.unread.Peek() {
+		return "Mark as Read"
+	}
+	return "Mark as Unread"
+}
+
+// startRenamingGroup shows a field in place of g's name in the sidebar.
+func (w *window) startRenamingGroup(g *group) {
+	w.setSidebar(true)
+	g.renaming.Set(true)
+}
+
+// newMenu is the context menu of the sidebar and of its button that opens
+// tabs. Like the others, it has what one does there often: the menu bar and
+// the Command Palette have the rest.
+func (w *window) newMenu(m *ui.Menu) {
+	m.Item("New Tab").Shortcut(ui.Super, ui.KeyT).OnClick(func() { w.newTab(nil) })
+	m.Item("New Session").Shortcut(ui.Super, ui.KeyN).OnClick(w.newSession)
+	m.Separator()
+	m.Item("New Tab from Template…").Shortcut(ui.Super|ui.Alt, ui.KeyN).OnClick(w.chooseTemplate)
+	m.Item("Add Project…").Shortcut(ui.Super, ui.KeyO).OnClick(w.chooseProject)
+}
+
 // tabMenu is the context menu of a tab.
 func (w *window) tabMenu(m *ui.Menu, t *tab) {
-	m.Item("Rename Session").OnClick(func() { w.startRenaming(t) })
-	m.Item(pinLabel(t)).OnClick(func() { w.pin(t) })
-	m.Item(muteLabel(t)).OnClick(func() { t.muted.Set(!t.muted.Peek()) })
-	if t.unread.Peek() {
-		m.Item("Mark as Read").OnClick(func() { t.unread.Set(false) })
-	} else {
-		m.Item("Mark as Unread").OnClick(func() { t.unread.Set(true) })
+	m.Item("Rename Tab…").OnClick(func() { w.startRenaming(t) })
+	if t.pinned.Peek() {
+		m.Item(pinLabel(t)).OnClick(func() { w.pin(t) })
 	}
-	m.Item("Copy Path").OnClick(func() { copyPath(t.dir()) })
+	m.Item(muteLabel(t)).OnClick(func() { t.muted.Set(!t.muted.Peek()) })
+	m.Item(unreadLabel(t)).Shortcut(ui.Super|ui.Alt, ui.KeyU).OnClick(func() { toggleUnread(t) })
 	m.Separator()
-	m.Item("Move Session Up").Disabled(w.beside(t, -1) == nil).OnClick(func() { w.shiftTab(t, -1) })
-	m.Item("Move Session Down").Disabled(w.beside(t, 1) == nil).OnClick(func() { w.shiftTab(t, 1) })
-	m.Submenu("Move to Group", func(m *ui.Menu) {
-		m.Item("New Group").Disabled(!t.group.isProject() && len(tabsIn(w.tabs.Peek(), t.group)) == 1).OnClick(func() { w.groupTab(t) })
+	m.Item("Move Tab Up").Shortcut(ui.Ctrl|ui.Shift, ui.KeyUp).Disabled(w.beside(t, -1) == nil).OnClick(func() { w.shiftTab(t, -1) })
+	m.Item("Move Tab Down").Shortcut(ui.Ctrl|ui.Shift, ui.KeyDown).Disabled(w.beside(t, 1) == nil).OnClick(func() { w.shiftTab(t, 1) })
+	m.Submenu("Move to Session", func(m *ui.Menu) {
+		m.Item("New Session").Disabled(!t.group.isProject() && len(tabsIn(w.tabs.Peek(), t.group)) == 1).OnClick(func() { w.groupTab(t) })
 		for i, g := range slices.DeleteFunc(slices.Clone(w.groups.Peek()), func(g *group) bool { return g == t.group }) {
 			if i == 0 {
 				m.Separator()
@@ -393,42 +409,38 @@ func (w *window) tabMenu(m *ui.Menu, t *tab) {
 		}
 	})
 	m.Separator()
-	m.Item("Close Session").OnClick(func() { w.requestClose(t.id) })
+	m.Item("Close Tab").Shortcut(ui.Super|ui.Shift, ui.KeyW).OnClick(func() { w.requestClose(t.id) })
 }
 
 // groupMenu is the context menu of a group's title.
 func (w *window) groupMenu(m *ui.Menu, g *group) {
-	kind := "Group"
+	kind := "Session"
 	if g.isProject() {
 		kind = "Project"
 	}
-	m.Item("New Session").OnClick(func() { w.newTab(g) })
+	m.Item("New Tab in " + kind).OnClick(func() { w.newTab(g) })
 	if g.isProject() {
-		if trees := gitWorktrees(g.path); len(trees) > 0 {
-			m.Submenu("New Session in Worktree", func(m *ui.Menu) {
-				for _, tree := range trees {
-					m.Item(tree.branch).Subtitle(shortPath(tree.dir)).OnClick(func() { w.newTabAt(g, tree.dir) })
-				}
-			})
+		if gitDir(g.path) != "" {
+			m.Item("New Tab in Worktree…").OnClick(func() { w.chooseWorktreeOf(g) })
 		}
-		m.Item("Copy Path").OnClick(func() { copyPath(g.path) })
 		m.Item("Show in Finder").OnClick(func() { showInFinder(g.path) })
 	}
 	m.Separator()
-	m.Item("Rename " + kind).OnClick(func() { g.renaming.Set(true) })
+	m.Item("Rename " + kind + "…").OnClick(func() { w.startRenamingGroup(g) })
 	m.Submenu("Color", func(m *ui.Menu) {
 		m.Item("None").Checked(g.color.Peek() == "").OnClick(func() { w.paint(g, "") })
 		for _, c := range groupColors {
 			m.Item(c.name).Checked(g.color.Peek() == c.name).OnClick(func() { w.paint(g, c.name) })
 		}
 	})
+	m.Separator()
 	m.Item("Move " + kind + " Up").Disabled(!w.canShiftGroup(g, -1)).OnClick(func() { w.shiftGroup(g, -1) })
 	m.Item("Move " + kind + " Down").Disabled(!w.canShiftGroup(g, 1)).OnClick(func() { w.shiftGroup(g, 1) })
 	m.Separator()
 	if g.isProject() {
-		m.Item("Close All Sessions").Disabled(len(tabsIn(w.tabs.Peek(), g)) == 0).OnClick(func() { w.closeTabsOf(g) })
+		m.Item("Close All Tabs").Disabled(len(tabsIn(w.tabs.Peek(), g)) == 0).OnClick(func() { w.closeTabsOf(g) })
 		m.Item("Remove Project").OnClick(func() { w.removeProject(g) })
 	} else {
-		m.Item("Close Group").OnClick(func() { w.closeTabsOf(g) })
+		m.Item("Close Session").OnClick(func() { w.closeTabsOf(g) })
 	}
 }

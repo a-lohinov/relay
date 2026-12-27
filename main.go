@@ -7,7 +7,10 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"os"
+	"os/signal"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -24,14 +27,21 @@ const (
 	footerHeight = 48
 	// The cards are cardMargin from the window's edges and from each other.
 	cardMargin = 6
+	// The corners of what is in another box are those of the box less what is
+	// between them, for the border to be as wide around a corner as along the
+	// edges. All start from the window's, which macOS rounds.
+	windowRadius = 16
+	cardRadius   = windowRadius - cardMargin
 	// The header of a card has its buttons, 32 high, headerInset from the
 	// card's edges. headerMiddle is how far down the window their middle is,
 	// which that of the window's buttons and of those beside them is too.
 	headerInset  = 6
 	cardHeader   = headerInset + 32 + headerInset
 	headerMiddle = cardMargin + 1 + cardHeader/2
-	// What the sidebar holds is sidebarInset from its edges.
+	// What the sidebar holds is sidebarInset from the window's edge and from
+	// the card, which is cardMargin after the sidebar's own edge.
 	sidebarInset = 12
+	sidebarEnd   = sidebarInset - cardMargin
 	// A window less wide has no room for the sidebar.
 	foldWidth = 680
 	// The two Icon Buttons beside the window's own. Without the sidebar all
@@ -57,6 +67,14 @@ type window struct {
 	// sliding is whether the sidebar comes or goes, for the slides-th time.
 	sliding *ui.Signal[bool]
 	slides  int
+	// trading is whether rows of the sidebar trade places, for the trades-th
+	// time.
+	trading *ui.Signal[bool]
+	trades  int
+	// slot is where what the pointer drags in the sidebar would go.
+	slot *ui.Signal[slot]
+	// held is that tab or group, nil for none.
+	held *ui.Signal[any]
 	// vibrant is whether the window shows the translucent material.
 	vibrant ui.Reader[bool]
 	// prefs is the settings, for the view to follow.
@@ -70,6 +88,13 @@ type window struct {
 	looks chan struct{}
 	// restored is what the window brings back from the last launch, or nil.
 	restored *savedWindow
+	// closedOnes are the tabs and panes that the user can reopen, the last one
+	// last. visited are the panes that they were at, of which at is the one now.
+	closedOnes []closedThing
+	visited    []*pane
+	at         int
+	// quick is whether it is the quick terminal (see quick.go).
+	quick bool
 	// closed is whether the window closed.
 	closed bool
 	// asking is whether a confirmation is open.
@@ -83,9 +108,24 @@ type window struct {
 	palette *ui.Signal[bool]
 	// section is the only one of the palette's that it opens with, "" for all.
 	section string
+	// treesOf is the project whose worktrees it has, nil for the tab shown,
+	// and repo its repository. making is the branch whose worktree is being
+	// made, "" for none.
+	treesOf *group
+	repo    *ui.Signal[*repository]
+	making  *ui.Signal[string]
+	// drafting is whether the dialog that saves draft as a template is open.
+	drafting *ui.Signal[bool]
+	draft    *draft
+	// overview is whether the list of agents is open, agents what it has, and
+	// clock the time that it shows theirs at.
+	overview *ui.Signal[bool]
+	agents   *ui.Signal[[]agentRow]
+	clock    *ui.Signal[time.Time]
 	// usage is the limits of the AI tools.
 	usage *ui.Signal[[]usage]
-	hints hints
+	// waits is how many of its tabs wait for the user.
+	waits int
 }
 
 // windows are the open windows, for the menu's items, which act on the
@@ -97,20 +137,30 @@ func newWindow() *window { return openWindow(nil) }
 
 // openWindow is newWindow, with the tabs of the last launch when restored
 // has them.
-func openWindow(restored *savedWindow) *window {
-	word() // rasterized before the window draws, for the empty state
+func openWindow(restored *savedWindow) *window { return openWindowAs(restored, nil) }
+
+// openWindowAs is openWindow, of the quick terminal at the place given when
+// there is one.
+func openWindowAs(restored *savedWindow, at *mygo.Rectangle) *window {
 	hidden := false
 	preferences.Get(sidebarHiddenKey, &hidden)
 	// The first window comes back where it was; more open beside it.
 	stateKey := ""
-	if len(windows) == 0 {
+	if len(ordinary()) == 0 && at == nil {
 		stateKey = "main"
 	}
 	w := &window{
+		quick:    at != nil,
 		tabs:     ui.NewSignalFunc([]*tab(nil), nil),
 		groups:   ui.NewSignalFunc([]*group(nil), nil),
 		selected: ui.NewSignal(""),
 		palette:  ui.NewSignal(false),
+		drafting: ui.NewSignal(false),
+		repo:     ui.NewSignal[*repository](nil),
+		making:   ui.NewSignal(""),
+		overview: ui.NewSignal(false),
+		agents:   ui.NewSignalFunc([]agentRow(nil), slices.Equal[[]agentRow]),
+		clock:    ui.NewSignal(time.Time{}),
 		usage:    ui.NewSignalFunc([]usage(nil), nil),
 		sidebar:  ui.NewSignal(!hidden),
 
@@ -120,11 +170,11 @@ func openWindow(restored *savedWindow) *window {
 		sliding:      ui.NewSignal(false),
 
 		prefs:    ui.NewSignal(current),
-		contrast: ui.NewSignal(increaseContrast()),
+		contrast: ui.NewSignal(increaseContrast()), trading: ui.NewSignal(false), slot: ui.NewSignal(slot{}), held: ui.NewSignal[any](nil),
 		looks:    make(chan struct{}, 1),
 		restored: restored,
 	}
-	w.win = mygo.NewWindow(mygo.WindowOptions{
+	o := mygo.WindowOptions{
 		Title:         appName,
 		StateKey:      stateKey,
 		Width:         1280,
@@ -137,13 +187,37 @@ func openWindow(restored *savedWindow) *window {
 		TrafficLightPosition: &mygo.Point{X: 20, Y: headerMiddle - 7},
 		// The desktop shows, blurred, wherever the view draws no background,
 		// unless the user turned it off in the settings.
-		Vibrancy: material(current.Translucent),
+		Vibrancy: material(current.InterfaceStyle),
 		Content:  ui.View(w.view),
-	})
+	}
+	if at != nil {
+		w.sidebar.Set(false)
+		o.TitleBarStyle, o.TrafficLightPosition = mygo.TitleBarDefault, nil
+		o.Panel, o.Frameless, o.CornerRadius = true, true, windowRadius
+		o.Position, o.Width, o.Height = &mygo.Point{X: at.X, Y: at.Y}, at.Width, at.Height
+	}
+	w.win = mygo.NewWindow(o)
 	windows[w.win] = w
+	if at != nil {
+		w.win.OnBlur(func() {
+			if !w.asking && !w.closed {
+				w.win.Hide()
+			}
+		})
+	}
 	w.win.OnClose(func(e *mygo.CloseEvent) {
+		if w.isQuick() {
+			if !e.Quitting && !w.closing {
+				e.PreventDefault()
+				w.win.Hide()
+			}
+			return
+		}
 		// A quit asked for all the windows already.
 		n := w.busy()
+		if keeps(current) && session.last(w) {
+			n = w.ends(false) // Relay quits with it, and brings it back
+		}
 		if e.Quitting || w.closing || n == 0 || !current.ConfirmClose {
 			return
 		}
@@ -154,20 +228,29 @@ func openWindow(restored *savedWindow) *window {
 		})
 	})
 	done := make(chan struct{})
-	w.hints.w = w
 	w.win.OnClosed(func() {
 		close(done)
 		w.closed = true
+		stays := keeps(current) && !endAll && (session.quits() || w.isQuick() || session.last(w))
 		session.close(w)
 		delete(windows, w.win)
+		updateBadge()
+		updateTray(agentRows(allWindows(nil)), time.Now())
 		if front == w {
 			front = nil
 			menuBar.update()
 		}
 		for _, t := range w.tabs.Peek() {
 			for _, p := range t.panes() {
-				p.term.Close()
+				if stays {
+					p.leave()
+				} else {
+					p.end()
+				}
 			}
+		}
+		if !w.isQuick() && len(ordinary()) == 0 && !session.quits() {
+			mygo.App.Quit() // the quick terminal is no window to stay for
 		}
 	})
 	go w.watchUsage(done)
@@ -200,9 +283,33 @@ func (w *window) closeTab(id string) {
 		return
 	}
 	closed := tabs[i]
+	w.rememberTab(closed)
 	for _, p := range closed.panes() {
-		p.term.Close()
+		p.end()
 	}
+	w.dropTab(closed)
+	if len(tabs) == 1 && (current.CloseWithLastTab || w.isQuick()) {
+		w.win.Close()
+		return
+	}
+	var left []string
+	for _, p := range closed.panes() {
+		if dir := p.dir.Peek(); !slices.Contains(left, dir) {
+			left = append(left, dir)
+			w.leftFolder(dir)
+		}
+	}
+}
+
+// dropTab takes the tab closed out of the window, whatever becomes of its
+// panes.
+func (w *window) dropTab(closed *tab) {
+	tabs, id := w.ordered(), closed.id
+	i := slices.Index(tabs, closed)
+	if i < 0 {
+		return
+	}
+	w.forget(closed.panes()...)
 	tabs = slices.Delete(tabs, i, i+1)
 	if len(tabs) == 0 {
 		w.selected.Set("")
@@ -211,9 +318,6 @@ func (w *window) closeTab(id string) {
 	}
 	w.tabs.Set(slices.DeleteFunc(slices.Clone(w.tabs.Peek()), func(t *tab) bool { return t == closed }))
 	w.dropEmptyGroups()
-	if len(tabs) == 0 && current.CloseWithLastTab {
-		w.win.Close()
-	}
 }
 
 // sidebarHiddenKey is the preference of new windows' sidebar, as the user
@@ -225,7 +329,9 @@ func (w *window) toggleSidebar() {
 	show := !w.sidebar.Peek()
 	w.folded = false
 	w.setSidebar(show)
-	_ = preferences.Set(sidebarHiddenKey, !show)
+	if !w.isQuick() {
+		_ = preferences.Set(sidebarHiddenKey, !show)
+	}
 }
 
 // foldSidebar hides the sidebar as the window gets too narrow for it and
@@ -243,7 +349,7 @@ func (w *window) foldSidebar(narrow bool) {
 
 // look is the colors of the components, opaque as in the design or over
 // the translucent material.
-type look struct{ primary, secondary, tertiary, hover, active, outline, border s.Color }
+type look struct{ primary, secondary, tertiary, hover, active, chosen, outline, border s.Color }
 
 // inactive is lk in a window without the user's input, which steps back
 // as the system's own do.
@@ -261,14 +367,14 @@ func (lk look) contrasted() look {
 }
 
 var (
-	opaqueLook = look{colorPrimary, colorSecondary, colorTertiary, colorHover, colorActive, colorOutline, colorBorder}
-	glassLook  = look{colorPrimary, glassSecondary, glassTertiary, glassHover, glassActive, glassOutline, glassBorder}
+	opaqueLook = look{colorPrimary, colorSecondary, colorTertiary, colorHover, colorActive, colorChosen, colorOutline, colorBorder}
+	glassLook  = look{colorPrimary, glassSecondary, glassTertiary, glassHover, glassActive, glassChosen, glassOutline, glassBorder}
 )
 
 // The sidebar's coming and going: slide moves the layout and glide what is
 // painted over it, alike.
 var (
-	sidebarMotion = ui.Animation{Duration: 340 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.1, 1)}
+	sidebarMotion = ui.Animation{Duration: 340 * time.Millisecond, Ease: ease}
 	slide         = &ui.Transition{Animation: sidebarMotion, Size: true, Opacity: true, Pose: true}
 	glide         = &ui.Transition{Animation: sidebarMotion, Pose: true}
 )
@@ -284,7 +390,7 @@ var (
 
 // idle is the style of a button or an item not chosen, in lk.
 func idle(lk look) s.Attr {
-	return s.Of(s.TextColor(lk.secondary), s.Hover(s.Background(lk.hover), s.TextColor(colorPrimary)))
+	return s.Of(s.TextColor(lk.secondary), s.Hover(s.Background(lk.hover), s.TextColor(colorPrimary)), ui.Animate(quick))
 }
 
 // view is the window's interface: the sidebar of tabs and the chosen tab's
@@ -375,6 +481,18 @@ func (w *window) view() {
 			w.refreshBranch(t.focus.Peek())
 		}
 	})
+	ui.Watch(w.shows, func(p, _ *pane) {
+		if p != nil {
+			w.visit(p)
+			menuBar.update()
+		}
+	})
+	ui.Watch(w.waiting, func(n, _ int) {
+		w.waits = n
+		if w.win != nil && !w.closed {
+			updateBadge()
+		}
+	})
 	type shown struct {
 		tools          string
 		hidden, claude bool
@@ -388,6 +506,7 @@ func (w *window) view() {
 		w.tabs.Get()
 		w.sidebar.Get()
 		if t := w.find(w.selected.Get()); t != nil {
+			t.unread.Get()
 			t.layout.Get()
 			t.zoomed.Get()
 			t.focus.Get().find.open.Get()
@@ -409,8 +528,9 @@ func (w *window) view() {
 					return
 				}
 				w.card(func() {
+					// The header lies over it, for the sky to fill the card.
+					ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Overflow(s.Clip)).Children(w.emptyView)
 					w.cardHeaderView(func() bool { return true }, func() {})
-					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(w.emptyView)
 				})
 			})
 		})
@@ -425,13 +545,15 @@ func (w *window) view() {
 		})).Children(w.windowActions)
 	})
 	w.paletteView()
+	w.agentsView()
+	w.draftView()
 }
 
 // actionsX is where the buttons beside the window's own go: the end of the
 // sidebar's header or, without the sidebar, after the window's.
 func (w *window) actionsX() float32 {
 	if w.sidebar.Get() {
-		return w.sidebarSize() - sidebarInset - actionsWidth
+		return w.sidebarSize() - sidebarEnd - actionsWidth
 	}
 	return max(w.c.TitleBar().Get().Left+iconGap-8, 12)
 }
@@ -446,7 +568,7 @@ func (w *window) cardLead() float32 {
 // card makes a card of the window, which holds content on the terminal's
 // background.
 func (w *window) card(content func()) ui.Element {
-	return ui.Column().Style(fill, s.Radius(12), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+	return ui.Column().Style(fill, s.Radius(cardRadius), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
 		return s.Of(s.Background(cardColor(w.prefs.Get(), w.vibrant.Get())), s.BorderColor(w.look().border))
 	})).Children(content)
 }
@@ -472,7 +594,7 @@ func (w *window) branchView(p *pane) {
 	ui.Row().Label(func() string { return "Git branch " + p.branch.Get() }).Style(s.Gap(4), s.Margin(0, 0, 0, 8), s.Align(s.Center), s.MinWidth(0), s.Dynamic(func() s.Attr {
 		return s.TextColor(w.look().tertiary)
 	})).Children(func() {
-		ui.Icon(branchIcon).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+		stillIcon(branchIcon)
 		w.cutTooltip(ui.Text(p.branch).Style(s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20)), p.branch.Get)
 	})
 }
@@ -496,6 +618,24 @@ func onFocused(win *mygo.Window, fn func(w *window)) {
 var quitting bool
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case serverFlag:
+			signal.Ignore(syscall.SIGHUP, syscall.SIGINT)
+			dir := os.Args[2]
+			_ = os.Chdir("/") // it holds no disk
+			if err := runServer(dir); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case commandFlag:
+			if len(os.Args) > 2 && os.Args[2] == "skill" {
+				_, _ = os.Stdout.WriteString(skillFile())
+				return
+			}
+			os.Exit(runCommand(os.Args[2:], os.Stdout, os.Stderr))
+		}
+	}
 	mygo.Use(updater.Plugin)
 	mygo.App.WhenReady(func() {
 		// The settings the user chose last: by default the system's
@@ -505,10 +645,23 @@ func main() {
 		menuBar = newMenuBar()
 		mygo.App.SetMenu(menuBar.bar)
 		startShortcuts()
-		startTooltips()
 		watchContrast()
 		startServices()
-		go programPath() // for the settings not to wait for it
+		startHotkeys()
+		startControl()
+		go findTools() // and the PATH, for the settings not to wait for it
+		if keeps(current) {
+			go func() { // for the first pane not to wait
+				if conn, _, a, err := callServer(request{Do: "list"}, true); err == nil {
+					conn.Close()
+					serverPID.Store(int64(a.PID))
+				}
+			}()
+			time.AfterFunc(3*time.Second, adoptShells) // once the windows have theirs
+		}
+		updater.SetAutomaticDownloads(updatesUnseen(current))
+		updater.OnInstalled(func() { installed = true })
+		go restartUnseen()
 		var last []savedWindow
 		if current.RestoreTabs {
 			last = loadSession()
@@ -519,26 +672,36 @@ func main() {
 		if len(last) == 0 {
 			newWindow()
 		}
+		if slices.Contains(os.Args[1:], unseenFlag) {
+			mygo.App.Hide()
+		}
 	})
+	// The links that the relay command opens too, and that open Relay.
+	mygo.App.OnOpenURL(openLink)
 	// Quitting asks once for all the windows.
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		n := 0
 		var asks *window
+		all := endAll || !keeps(current)
 		for win, w := range windows {
-			n += w.busy()
-			if asks == nil || win.IsFocused() {
+			n += w.ends(all)
+			if !w.isQuick() && (asks == nil || win.IsFocused()) {
 				asks = w
 			}
 		}
-		if n == 0 || quitting || e.SessionEnding || !current.ConfirmClose {
+		if n == 0 || asks == nil || quitting || e.SessionEnding || !current.ConfirmClose {
 			session.finish()
+			if all {
+				stopServer()
+			}
 			return
 		}
 		e.PreventDefault()
 		asks.confirm("Quit Relay?", stillRunning(n, "Quitting"), "Quit", func() {
-			quitting = true
+			quitting, endAll = true, all
 			mygo.App.Quit()
 		})
+		endAll = false // unless the user confirms it
 	})
 	// A click on the Dock icon with no windows open opens one.
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {

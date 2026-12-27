@@ -241,8 +241,8 @@ func (w *window) setSidebar(show bool) {
 // it hides the sidebar, and back out it shows it again.
 func (w *window) sidebarHandle() {
 	// Its pill is midway between the rows of the sidebar, which end
-	// sidebarInset before its edge, and the card, cardMargin after it.
-	const width, middle = 14, (cardMargin - sidebarInset) / 2
+	// sidebarEnd before its edge, and the card, cardMargin after it.
+	const width, middle = 14, (cardMargin - sidebarEnd) / 2
 	var from float32
 	held := false
 	h := w.handleView(handle{

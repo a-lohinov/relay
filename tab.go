@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -51,10 +52,13 @@ func (t *tab) icon() *ui.SVG { return t.focus.Get().icon() }
 // dir is the folder of the tab's focused pane, now.
 func (t *tab) dir() string { return t.focus.Peek().dir.Peek() }
 
-// newTab opens a tab after the others of g, or in a group of its own when nil,
-// and shows it. In a project the shell starts in its folder. It runs
+// newTab opens a tab after the others of g, or in the group of the tab shown
+// when nil, and shows it. In a project the shell starts in its folder. It runs
 // on the main thread, in the window's view or its handlers.
 func (w *window) newTab(g *group) {
+	if g == nil {
+		g = w.shownGroup()
+	}
 	if g != nil && g.isProject() {
 		dir := g.path
 		if !isFolder(dir) {
@@ -68,22 +72,41 @@ func (w *window) newTab(g *group) {
 	w.newTabAt(g, w.newTabFolder())
 }
 
+// newSession opens a tab in a group of its own.
+func (w *window) newSession() { w.newTabAt(nil, w.newTabFolder()) }
+
+// shownGroup is the group of the tab shown, nil for none.
+func (w *window) shownGroup() *group {
+	if t := w.find(w.selected.Peek()); t != nil {
+		return t.group
+	}
+	return nil
+}
+
 // newHomeTab opens a tab in the user's home folder, wherever the settings
 // have the others start.
 func (w *window) newHomeTab() {
 	home, _ := os.UserHomeDir()
-	w.newTabAt(nil, home)
+	w.newTabAt(w.shownGroup(), home)
 }
 
-// newTabAt is newTab with the shell starting in dir.
-func (w *window) newTabAt(g *group, dir string) {
+// newTabAt is newTab with the shell starting in dir. It returns the tab, or
+// nil when the shell can't start.
+func (w *window) newTabAt(g *group, dir string) *tab {
 	t := w.blankTab(g)
 	p := w.newPane(t, dir)
 	if p == nil {
-		return
+		return nil
 	}
-	t.layout, t.focus = ui.NewSignal(&layout{pane: p}), ui.NewSignal(p)
-	if g == nil {
+	w.addTab(t, &layout{pane: p})
+	return t
+}
+
+// addTab adds t with its panes after the others of its group, or in a group
+// of its own when it has none, and shows it.
+func (w *window) addTab(t *tab, l *layout) {
+	t.layout, t.focus = ui.NewSignal(l), ui.NewSignal(l.panes()[0])
+	if t.group == nil {
 		t.group = w.addGroup(w.randomName(), "")
 	}
 	w.tabs.Set(append(slices.Clone(w.tabs.Peek()), t))
@@ -132,11 +155,11 @@ func (w *window) requestClose(id string) {
 		w.closeTab(id)
 		return
 	}
-	detail := fmt.Sprintf("“%s” is still running. Closing the session ends it.", busy[0].name())
+	detail := fmt.Sprintf("“%s” is still running. Closing the tab ends it.", busy[0].name())
 	if len(busy) > 1 {
-		detail = fmt.Sprintf("Commands are still running in %d panes. Closing the session ends them.", len(busy))
+		detail = fmt.Sprintf("Commands are still running in %d panes. Closing the tab ends them.", len(busy))
 	}
-	w.confirm("Close this session?", detail, "Close Session", func() { w.closeTab(id) })
+	w.confirm("Close this tab?", detail, "Close Tab", func() { w.closeTab(id) })
 }
 
 // busy returns how many of the tabs have a command running.
@@ -152,15 +175,32 @@ func (w *window) busy() int {
 
 // confirm asks the user, and runs fn when they choose action.
 func (w *window) confirm(message, detail, action string, fn func()) {
+	w.ask(question{message: message, detail: detail, action: action, no: "Cancel"}, fn)
+}
+
+// question is what a confirmation asks. no is what the button that does
+// nothing says, which Return presses too when unasked: the user may be
+// typing as the question comes.
+type question struct {
+	message, detail, action, no string
+	unasked                     bool
+}
+
+// ask asks q, and runs fn when the user chooses its action.
+func (w *window) ask(q question, fn func()) {
 	if w.asking {
 		return
 	}
 	w.asking = true
+	byReturn := 0
+	if q.unasked {
+		byReturn = 1
+	}
 	// The dialog blocks until it closes.
 	go func() {
 		r, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent: w.win, Type: mygo.MessageWarning, Message: message, Detail: detail,
-			Buttons: []string{action, "Cancel"}, CancelButton: 1,
+			Parent: w.win, Type: mygo.MessageWarning, Message: q.message, Detail: q.detail,
+			Buttons: []string{q.action, q.no}, CancelButton: 1, DefaultButton: byReturn,
 		})
 		w.c.Post(func() {
 			w.asking = false
@@ -174,9 +214,9 @@ func (w *window) confirm(message, detail, action string, fn func()) {
 // stillRunning says that n tabs have commands running, which what ends.
 func stillRunning(n int, what string) string {
 	if n == 1 {
-		return "A command is still running in 1 session. " + what + " ends it."
+		return "A command is still running in 1 tab. " + what + " ends it."
 	}
-	return fmt.Sprintf("Commands are still running in %d sessions. %s ends them.", n, what)
+	return fmt.Sprintf("Commands are still running in %d tabs. %s ends them.", n, what)
 }
 
 // seen is whether the user looks at t.
@@ -207,32 +247,45 @@ func (w *window) bell(t *tab) {
 	}
 }
 
+// away is whether the user does not look at p's tab, and wants to hear of it.
+func (w *window) away(p *pane) bool { return !p.tab.muted.Peek() && !w.seen(p.tab) }
+
 // notify shows a notification a program in p sent, unless the user is
-// looking at its tab. A click on it shows the pane.
+// looking at its tab.
 func (w *window) notify(p *pane, title, body string) {
-	t := p.tab
-	if t.muted.Peek() || w.seen(t) {
+	if !w.away(p) {
 		return
 	}
-	t.unread.Set(true)
 	if !current.Notifications {
+		p.tab.unread.Set(true)
 		return
 	}
 	if title == "" {
 		title = p.name()
 	}
-	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body, Group: t.id})
-	n.OnClick(func() {
-		w.win.Show()
-		w.win.Focus()
-		w.win.Update(func() {
-			if w.find(t.id) != nil {
-				w.show(t)
-				w.focusPane(p)
-			}
-		})
-	})
+	o := mygo.NotificationOptions{Title: title, Body: body}
+	// Relay told of the same, maybe in fewer words: these take their place,
+	// without another sound.
+	if p.agentNote != nil {
+		o.ID, o.Level = p.agentNote.ID(), mygo.NotificationPassive
+	}
+	w.tell(p, o)
+}
+
+// tell marks p's tab unread and shows a notification, a click on which shows
+// the pane.
+func (w *window) tell(p *pane, o mygo.NotificationOptions) *mygo.Notification {
+	t := p.tab
+	t.unread.Set(true)
+	p.told = time.Now()
+	o.Group = t.id
+	n := mygo.NewNotification(o)
+	if w.win == nil { // in tests
+		return n
+	}
+	n.OnClick(p.reveal)
 	go func() { _ = n.Show() }() // waits for the user's permission at first
+	return n
 }
 
 // isFolder is whether there is a folder at path.

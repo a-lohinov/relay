@@ -65,61 +65,87 @@ func announce(shell int32, dev int32) {
 	fmt.Fprintf(f, "\x1b]2;%s%d\a", ttyTitle, dev)
 }
 
-// runningTools returns the programs that Relay knows in the foreground of
-// its tabs' terminals, by the devices of these.
-func runningTools() map[int32]string {
-	found := map[int32]string{}
+// running is what runs in the foreground of a terminal.
+type running struct {
+	// tool is the program that Relay knows, "" for none.
+	tool string
+	// command is what the user ran (see commandLine).
+	command []string
+	// pid is the process of the tool.
+	pid int32
+	// talk is its conversation, where talks says that it tells.
+	talk  talk
+	talks bool
+	// does is what it says that it does, where tells says that it does.
+	does  report
+	tells bool
+}
+
+// runningTools returns what runs in the foreground of the tabs' terminals, by
+// the devices of these.
+func runningTools() map[int32]running {
+	found := map[int32]running{}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
 	if err != nil {
 		return found
 	}
+	keeper := int32(serverPID.Load())
 	for _, shell := range procs {
-		// The shells are Relay's own children, each leading a terminal.
-		if int(shell.Eproc.Ppid) != os.Getpid() || shell.Eproc.Tdev == -1 || shell.Eproc.Pgid != shell.Proc.P_pid {
+		// The shells are Relay's own children or its server's, each leading a
+		// terminal. The server tells the devices of its.
+		own := int(shell.Eproc.Ppid) == os.Getpid()
+		if !own && (keeper == 0 || shell.Eproc.Ppid != keeper) || shell.Eproc.Tdev == -1 || shell.Eproc.Pgid != shell.Proc.P_pid {
 			continue
 		}
-		announce(shell.Proc.P_pid, shell.Eproc.Tdev)
+		if own {
+			announce(shell.Proc.P_pid, shell.Eproc.Tdev)
+		}
 		if shell.Eproc.Tpgid == shell.Eproc.Pgid {
 			continue // at its prompt
 		}
-		if tool := foreground(shell.Eproc.Tdev); tool != "" {
-			found[shell.Eproc.Tdev] = tool
+		now := foreground(shell.Eproc.Tdev)
+		if now.tool == claudeName {
+			now.asksClaude()
 		}
+		found[shell.Eproc.Tdev] = now
 	}
 	return found
 }
 
-// foreground returns the program in the foreground of the terminal dev, ""
-// for none that Relay knows: the one that leads its group, which the user
-// ran. The others are what that runs, as the servers of an AI tool: one
-// counts only when the leader is unknown, or starts an AI tool, as npx.
-func foreground(dev int32) string {
+// foreground returns what runs in the foreground of the terminal dev. Its
+// tool is the one that leads the group in it, which the user ran. The others
+// are what that runs, as the servers of an AI tool: one counts only when the
+// leader is unknown, or starts an AI tool, as npx.
+func foreground(dev int32) running {
 	// All of the terminal's, as some run as root: top does.
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.tty", int(dev))
 	if err != nil {
-		return ""
+		return running{}
 	}
 	leader, other := "", ""
+	var leads, helps int32 // their processes
+	var command []string
 	for _, p := range procs {
 		if p.Eproc.Tpgid != p.Eproc.Pgid {
 			continue
 		}
 		names := []string{unix.ByteSliceToString(p.Proc.P_comm[:])}
+		line := names
 		if data, err := unix.SysctlRaw("kern.procargs2", int(p.Proc.P_pid)); err == nil {
-			names = programs(data)
+			names, line = programs(data), commandLine(data)
 		}
 		tool := toolOf(names)
 		switch {
 		case p.Proc.P_pid == p.Eproc.Pgid:
-			leader = tool
+			leader, command, leads = tool, line, p.Proc.P_pid
 		case other == "" || isAI(tool) && !isAI(other):
-			other = tool
+			other, helps = tool, p.Proc.P_pid
 		}
 	}
 	if leader == "" || isAI(other) && !isAI(leader) {
-		return other
+		return running{tool: other, command: command, pid: helps}
 	}
-	return leader
+	return running{tool: leader, command: command, pid: leads}
 }
 
 // programs returns the names that the program of data may go by, the most
@@ -127,18 +153,14 @@ func foreground(dev int32) string {
 // the path of the executable, the arguments and the environment. An
 // interpreter goes by its script's first.
 func programs(data []byte) []string {
-	if len(data) < 4 {
+	path, args := procArgs(data)
+	if path == "" {
 		return nil
 	}
-	argc := int(binary.LittleEndian.Uint32(data))
-	path, rest, _ := bytes.Cut(data[4:], []byte{0})
-	base := filepath.Base(string(path))
-	args := strings.Split(string(bytes.TrimLeft(rest, "\x00")), "\x00")
-	args = args[:min(max(argc, 0), len(args))]
+	base := filepath.Base(path)
 	var names []string
 	if len(args) > 0 {
-		switch interpreter, _ := versionless(strings.ToLower(base)); interpreter {
-		case "node", "bun", "deno", "sh", "bash", "zsh", "python", "ruby", "perl":
+		if isInterpreter(base) {
 			for _, arg := range args[1:] {
 				if arg == "-c" || arg == "-e" || arg == "-p" {
 					break // code follows, not a script
@@ -156,6 +178,23 @@ func programs(data []byte) []string {
 		}
 	}
 	return append(names, base)
+}
+
+// procArgs returns the path of the executable and the arguments in data.
+func procArgs(data []byte) (path string, args []string) {
+	if len(data) < 4 {
+		return "", nil
+	}
+	argc := int(binary.LittleEndian.Uint32(data))
+	exe, rest, _ := bytes.Cut(data[4:], []byte{0})
+	args = strings.Split(string(bytes.TrimLeft(rest, "\x00")), "\x00")
+	return string(exe), args[:min(max(argc, 0), len(args))]
+}
+
+// isInterpreter is whether the program of name runs scripts.
+func isInterpreter(name string) bool {
+	short, _ := versionless(strings.ToLower(name))
+	return slices.Contains([]string{"node", "bun", "deno", "sh", "bash", "zsh", "python", "ruby", "perl"}, short)
 }
 
 // versionless returns name without the version it ends in, and whether it
@@ -227,10 +266,18 @@ func (w *window) watchTools(done <-chan struct{}) {
 			for _, t := range w.tabs.Peek() {
 				for _, p := range t.panes() {
 					if p.tty != 0 {
-						p.runs(found[p.tty], at)
+						now := found[p.tty]
+						p.runs(now.tool, at)
+						p.pid = now.pid
+						w.follows(p, now)
+						if p.running.Peek() && len(now.command) > 0 {
+							p.command = now.command
+						}
 					}
+					p.ticks(at)
 				}
 			}
+			w.refreshAgents(at)
 		})
 	}
 }
@@ -243,7 +290,10 @@ func (p *pane) runs(name string, at time.Time) {
 	if name != "" && !isAI(name) && !toolNamed(name).stays && at.Sub(p.foundAt) < briefly {
 		name = ""
 	}
-	if p.tool.Peek() != name {
+	if was := p.tool.Peek(); was != name {
+		if was != "" && was == p.talk.Peek().agent {
+			p.talk.Set(talk{}) // the user left it
+		}
 		p.tool.Set(name)
 	}
 }

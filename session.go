@@ -12,8 +12,9 @@ import (
 )
 
 // The windows as the next launch brings them back: their groups, tabs and
-// panes, whose shells start again in the folders they were in. What the
-// terminals show is not kept.
+// panes. Those whose shells the server kept show them as they are. Of the
+// others the shells start again in the folders they were in, and the agents go
+// on with their conversations.
 type (
 	savedWindow struct {
 		Groups []savedGroup `json:"groups"`
@@ -36,13 +37,20 @@ type (
 		Focus int         `json:"focus,omitempty"`
 		Panes savedLayout `json:"panes"`
 	}
-	// savedLayout is a pane in Dir, or two layouts (see layout).
+	// savedLayout is a pane in Dir, or two layouts (see layout). Command is
+	// what runs in the pane, which only a template has. Agent and Conversation
+	// are what an agent there was at (see talk), and Shell the ID of the shell
+	// that the server keeps (see server.go).
 	savedLayout struct {
-		Dir      string       `json:"dir,omitempty"`
-		Vertical bool         `json:"vertical,omitempty"`
-		Percent  float32      `json:"percent,omitempty"`
-		First    *savedLayout `json:"first,omitempty"`
-		Second   *savedLayout `json:"second,omitempty"`
+		Dir          string       `json:"dir,omitempty"`
+		Shell        string       `json:"shell,omitempty"`
+		Command      string       `json:"command,omitempty"`
+		Agent        string       `json:"agent,omitempty"`
+		Conversation string       `json:"conversation,omitempty"`
+		Vertical     bool         `json:"vertical,omitempty"`
+		Percent      float32      `json:"percent,omitempty"`
+		First        *savedLayout `json:"first,omitempty"`
+		Second       *savedLayout `json:"second,omitempty"`
 	}
 )
 
@@ -66,7 +74,12 @@ func (w *window) saved() savedWindow {
 
 func (l *layout) saved() *savedLayout {
 	if l.pane != nil {
-		return &savedLayout{Dir: l.pane.dir.Get()}
+		p, talk := l.pane, l.pane.talk.Get()
+		out := &savedLayout{Dir: p.dir.Get(), Agent: talk.agent, Conversation: talk.id}
+		if p.link != nil {
+			out.Shell = p.link.id
+		}
+		return out
 	}
 	return &savedLayout{Vertical: l.vertical, Percent: l.percent.Get(), First: l.first.saved(), Second: l.second.saved()}
 }
@@ -125,11 +138,23 @@ func (w *window) restoreLayout(t *tab, s *savedLayout) *layout {
 		return nil
 	}
 	if s.First == nil || s.Second == nil {
-		dir := s.Dir
+		dir, last := s.Dir, talk{s.Agent, s.Conversation}
+		if s.Shell != "" { // still running, unless the Mac restarted since
+			if p := w.startPane(t, start{dir: dir, shell: s.Shell}); p != nil {
+				p.talk.Set(last)
+				return &layout{pane: p}
+			}
+		}
 		if !isFolder(dir) { // gone, or on a disk that is not here
 			dir, _ = os.UserHomeDir()
+			last = talk{} // agents find them by the folder
 		}
 		if p := w.newPane(t, dir); p != nil {
+			if last.command() != "" && current.RestoreAgents {
+				w.resumes(p, last)
+			} else {
+				w.run(p, s.Command)
+			}
 			return &layout{pane: p}
 		}
 		return nil
@@ -201,7 +226,7 @@ func (k *keeper) close(w *window) {
 		for _, o := range k.windows {
 			if o.w == w {
 				o.closed = true
-			} else if !o.closed {
+			} else if !o.closed && !o.w.isQuick() {
 				open++
 			}
 		}
@@ -211,6 +236,20 @@ func (k *keeper) close(w *window) {
 	}
 	k.mu.Unlock()
 	k.write()
+}
+
+// last is whether w is the only window left, whose closing quits Relay.
+func (k *keeper) last(w *window) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !slices.ContainsFunc(k.windows, func(o *keptWindow) bool { return o.w != w && !o.closed && !o.w.isQuick() })
+}
+
+// quits is whether Relay is quitting.
+func (k *keeper) quits() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.done
 }
 
 // finish writes the windows a last time, as Relay quits.
@@ -227,6 +266,10 @@ func (k *keeper) write() {
 	k.waiting = false
 	states := []json.RawMessage{}
 	for _, o := range k.windows {
+		if o.w.isQuick() {
+			_ = preferences.Set(quickKey, o.state)
+			continue
+		}
 		states = append(states, o.state)
 	}
 	_ = preferences.Set(sessionKey, states)

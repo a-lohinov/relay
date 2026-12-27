@@ -104,7 +104,14 @@ func TestCopyOutput(t *testing.T) {
 		for range 5 {
 			o.tt.Frame()
 		}
-		return bytes.Clone(o.tt.Image().Pix)
+		// The terminal alone: the flames beside it move.
+		im, b := o.tt.Image(), p.view.Bounds()
+		scale := float32(im.Bounds().Dx()) / 1100
+		var out []byte
+		for y := int(b.Y * scale); y < int((b.Y+b.H)*scale); y++ {
+			out = append(out, im.Pix[im.PixOffset(int(b.X*scale), y):im.PixOffset(int((b.X+b.W)*scale), y)]...)
+		}
+		return out
 	}
 	want := shows("AAAA", false)
 	if bytes.Equal(shows("BBBB", false), want) {

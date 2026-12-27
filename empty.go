@@ -8,8 +8,6 @@ import (
 // The layout of the empty state, in DIPs.
 const (
 	emptyPadding  = 24
-	emptyGap      = 32
-	wordWidth     = 440
 	commandsWidth = 320
 	commandHeight = 32
 	commandGap    = 4
@@ -28,8 +26,8 @@ type command struct {
 	run    func()
 }
 
-// emptyView is what the card shows with no tab open: RELAY in ASCII, which
-// answers the pointer, quick commands and the projects used last.
+// emptyView is what the card shows with no tab open: quick commands and the
+// projects used last, over a sky.
 func (w *window) emptyView() {
 	size := w.c.Size()
 	// The projects' names are in the key, for the view to follow them.
@@ -55,7 +53,7 @@ func (w *window) emptyView() {
 // startView is emptyView with projects.
 func (w *window) startView(projects []command) {
 	commands := []command{
-		{plusCircleIcon, "New Session", "⌘T", func() { w.newTab(nil) }},
+		{plusIcon, "New Tab", "⌘T", func() { w.newTab(nil) }},
 		{folderAddIcon, "Add Project…", "⌘O", w.chooseProject},
 		{commandIcon, "Command Palette", "⌘P", w.openPalette},
 		{settingsIcon, "Settings…", "⌘,", showSettings},
@@ -65,37 +63,14 @@ func (w *window) startView(projects []command) {
 		rows += 1 + len(projects) // with their title
 	}
 	commandsHeight := float32(rows*(commandHeight+commandGap) - commandGap)
-	field := newASCIIField()
-	full := field.word.height(wordWidth)
+	back := newSky()
+	active := w.c.WindowActive()
 
-	ui.Column().Style(fill, s.Padding(emptyPadding), s.Gap(emptyGap), s.Align(s.Center), s.Justify(s.Center)).
-		OnPointerMove(field.moveTo).
-		OnHover(func(in bool) {
-			if !in {
-				field.leave()
-			}
-		}).
-		OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 0 {
-				field.click(ev.X, ev.Y)
-			}
-		}).
+	view := ui.Column().Style(fill, s.Padding(emptyPadding), s.Align(s.Center), s.Justify(s.Center)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			// The boxes laid out below: the word gives its height up first
-			// in a small window.
-			h := min(max(r.H-2*emptyPadding-emptyGap-commandsHeight, 0), full)
-			y := r.Y + (r.H-h-emptyGap-commandsHeight)/2
-			width := min(wordWidth*h/full, r.W-2*emptyPadding)
-			var word ui.Rect
-			if width > 160 {
-				wh := field.word.height(width)
-				word = ui.Rect{X: r.X + (r.W-width)/2, Y: y + (h-wh)/2, W: width, H: wh}
-			}
-			quiet := ui.Rect{X: r.X + (r.W-commandsWidth)/2, Y: y + h + emptyGap, W: commandsWidth, H: commandsHeight}
-			field.draw(p, r, word, quiet, colorPrimary)
+			back.draw(p, r, ui.Point{X: commandsWidth, Y: commandsHeight}, p.Theme().Dark, active.Peek())
 		}).
 		Children(func() {
-			ui.Box().Label(appName).Style(s.Width(1), s.Height(full), s.MinHeight(0))
 			ui.Column().Style(s.Width(commandsWidth), s.Gap(commandGap), s.NoShrink(true)).Children(func() {
 				for _, c := range commands {
 					w.commandView(c)
@@ -104,20 +79,22 @@ func (w *window) startView(projects []command) {
 					return
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Height(commandHeight), s.Padding(0, 12, 4, 12), s.Align(s.End), s.NoShrink(true)).Children(func() {
-					ui.Text("Recent Projects").Role(ui.RoleHeading).Level(2).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.FixedLineHeight(16), s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) }))
+					ui.Text("Recent Projects").Role(ui.RoleHeading).Level(2).Style(s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(16), s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) }))
 				})
 				for _, c := range projects {
 					w.commandView(c)
 				}
 			})
 		})
+	ui.Watch(active.Get, func(_, _ bool) { view.Repaint() })
 }
 
 // commandView makes the row of c.
 func (w *window) commandView(c command) {
-	ui.ButtonBase().Label(c.label).Style(commandItem, s.Dynamic(func() s.Attr { return idle(w.look()) })).
-		OnClick(c.run).Children(func() {
-		ui.Icon(c.icon).Style(icon16, s.NoShrink(true))
+	b := ui.ButtonBase().Label(c.label).Style(commandItem, s.Dynamic(func() s.Attr { return idle(w.look()) })).
+		OnClick(c.run)
+	b.Children(func() {
+		drawIcon(func() *ui.SVG { return c.icon }, iconSize, under(b))
 		ui.Text(c.label).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		ui.Text(c.detail).Style(s.MinWidth(0), s.MaxWidth(150), s.SingleLine(true), s.FontWeight(s.Regular), s.Dynamic(func() s.Attr { return s.TextColor(w.look().tertiary) })).TruncateStart()
 	})

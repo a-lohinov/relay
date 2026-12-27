@@ -39,8 +39,8 @@ type aiTool struct {
 }
 
 var aiTools = []aiTool{
-	{name: "Claude Code", commands: []string{"claude"}, logo: "claude", read: claudeUsage},
-	{name: "Codex", commands: []string{"codex"}, logo: "codex", read: codexUsage},
+	{name: claudeName, commands: []string{"claude"}, logo: "claude", read: claudeUsage},
+	{name: codexName, commands: []string{"codex"}, logo: "codex", read: codexUsage},
 	{name: "Gemini CLI", commands: []string{"gemini"}, logo: "geminicli"},
 	{name: "Antigravity CLI", commands: []string{"agy"}, logo: "antigravity"},
 	{name: "Cursor CLI", commands: []string{"cursor-agent"}, logo: "cursor"},
@@ -82,17 +82,14 @@ var (
 	inColor sync.Map // the icons among them that have colors of their own
 )
 
-// drawIcon makes the icon that icon gives, size wide and high, and follows
-// it: a logo with colors of its own in them, others in the text's.
-func drawIcon(icon func() *ui.SVG, size float32) {
-	ui.DynamicOn(icon, func(svg *ui.SVG) {
-		look := s.Of(s.Width(size), s.Height(size), s.NoShrink(true))
-		if _, ok := inColor.Load(svg); ok {
-			ui.Image(svg).Style(look)
-		} else {
-			ui.Icon(svg).Style(look)
-		}
-	})
+// drawLogo makes a logo, size wide and high, in its own colors if it has some.
+func drawLogo(svg *ui.SVG, size float32) {
+	look := s.Of(s.Width(size), s.Height(size), s.NoShrink(true))
+	if _, ok := inColor.Load(svg); ok {
+		ui.Image(svg).Style(look)
+	} else {
+		ui.Icon(svg).Style(look)
+	}
 }
 
 // icon is t's logo, or the terminal's icon for none.

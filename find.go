@@ -76,9 +76,9 @@ func (w *window) findBar(p *pane) {
 		s.Position(s.Absolute), s.Top(4), s.Right(12), s.Width(320), s.MaxWidth(s.Percent(100)), s.Height(36), s.Padding(3, 3, 3, 11), s.Gap(2), s.Align(s.Center),
 		s.Radius(100), s.BorderWidth(1), s.BorderColor(raisedBorder), s.Background(raisedColor), s.Overflow(s.Clip),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(0, 0, 0, 0.5))}),
-		s.FontSize(13), s.FixedLineHeight(20), s.TextColor(colorTertiary),
+		s.FontSize(13), s.FixedLineHeight(20), s.TextColor(colorTertiary), ui.Animate(quick), s.Enter(s.Opacity(0), s.Y(-8)), s.Exit(s.Opacity(0), s.Y(-8)),
 	).Children(func() {
-		ui.Icon(searchIcon).Style(icon16, s.NoShrink(true))
+		stillIcon(searchIcon)
 		f.field = ui.TextInputBase(f.query).Placeholder("Find").OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEscape:
@@ -100,7 +100,9 @@ func (w *window) findBar(p *pane) {
 		button := func(icon *ui.SVG, label, keys string, onClick func(), look ...s.Attr) {
 			b := ui.ButtonBase().Label(label).KeepFocus().Style(findButton, s.Hover(s.Background(glassHover), s.TextColor(colorPrimary))).OnClick(onClick)
 			w.tooltip(b, always(label), keys)
-			b.Children(func() { ui.Icon(icon).Style(icon16, s.Of(look...)) })
+			b.Children(func() {
+				ui.Box().Style(s.Of(look...)).Children(func() { drawIcon(func() *ui.SVG { return icon }, iconSize, under(b)) })
+			})
 		}
 		button(chevronDownIcon, "Find Next", "⌘G", func() { p.findNext(false) }, s.Rotate(180))
 		button(chevronDownIcon, "Find Previous", "⇧⌘G", func() { p.findNext(true) })

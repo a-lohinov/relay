@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"log"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +22,15 @@ import (
 // It is named after what runs in it: the shell, as "zsh", or the title a
 // running program gave its terminal. The folder follows the name.
 type pane struct {
-	id    string
+	id string
+	// key is what nobody else can guess of it: its shell knows it, and the
+	// server has the shell by it. opener is that of the pane whose program
+	// opened it, "" for the user. opened is when it was.
+	key, opener string
+	opened      time.Time
+	// link is to its shell, nil for one that Relay runs itself.
+	link  *link
+	owner *window
 	tab   *tab
 	term  *terminal.Terminal
 	shell string
@@ -28,10 +38,17 @@ type pane struct {
 	program *ui.Signal[string]
 	// running is whether a command runs, as far as the shell tells: zsh does.
 	running *ui.Signal[bool]
-	// state is what the running program does, and reports whether it tells
-	// so itself rather than by its title.
-	state   *ui.Signal[agentState]
+	// report is what the running program does, and reports whether it tells
+	// so itself rather than by its title. changes counts those of its state.
+	report  *ui.Signal[report]
 	reports bool
+	// tells is whether it tells so in a file, which goes before its title.
+	tells   bool
+	changes int
+	// told is when the last notification of it came, and agentNote the one
+	// that said what its state is, nil for none.
+	told      time.Time
+	agentNote *mygo.Notification
 	// tool is the name of the program running in it, of those that Relay
 	// knows, "" for none. tty is the device of its terminal, 0 until known,
 	// which finds it. found is the program found last, since foundAt.
@@ -39,6 +56,33 @@ type pane struct {
 	tty     int32
 	found   string
 	foundAt time.Time
+	// pid is the process of tool, and talk its conversation, to go on with
+	// at the next launch. turn counts the turns of a Codex.
+	pid  int32
+	talk *ui.Signal[talk]
+	turn int
+	// since is when report's state began, and worked when the work did that it
+	// belongs to: waiting for an answer is a part of it. Both are zero before
+	// the first.
+	since, worked time.Time
+	// started is when its command began, zero at a prompt, and command what
+	// that is, the last one's after it. interactive is whether it took the
+	// terminal over. elapsed is how long it runs, as the header tells it, and
+	// result how the last one ended.
+	started     time.Time
+	command     []string
+	interactive bool
+	elapsed     *ui.Signal[time.Duration]
+	result      *ui.Signal[result]
+	// pending is a command to run once the shell is ready, "" for none.
+	pending string
+	// exit is the code that the last command ended with, if the shell told, and
+	// sent when one was typed for an agent whose start is still to be told.
+	// waiters are who waits for the pane to do something else.
+	exit    int
+	hasExit bool
+	sent    time.Time
+	waiters []chan struct{}
 	// dir is the shell's folder, and branch its Git branch, "" outside of
 	// repositories.
 	dir, branch *ui.Signal[string]
@@ -155,7 +199,7 @@ func (p *pane) titled(title string) {
 	p.title, p.titleAt = strings.TrimSpace(title), time.Now()
 	// The title of a prompt says what the name and the folder do. Shells
 	// that do not tell when commands run show every title.
-	if p.term.ShellStatus().Phase != terminal.ShellIdle {
+	if p.shellStatus().Phase != terminal.ShellIdle {
 		p.program.Set(p.title)
 	}
 }
@@ -190,26 +234,52 @@ func (p *pane) font(v settings.Values) terminal.Font {
 	return f
 }
 
+// start is what a pane begins with.
+type start struct {
+	dir string
+	// shell is the ID of one that the server keeps, for the pane to show, "" for
+	// a new one.
+	shell string
+	// opener is the key of the pane whose program opens this one, "" for the
+	// user.
+	opener string
+	// zsh is whether it needs one, which tells how commands end.
+	zsh bool
+	// alone is whether its shell is not to be the server's.
+	alone bool
+}
+
 // newPane starts a shell in dir for a pane of t, or tells the user why it
 // can't and returns nil.
-func (w *window) newPane(t *tab, dir string) *pane {
+func (w *window) newPane(t *tab, dir string) *pane { return w.startPane(t, start{dir: dir}) }
+
+// startPane is newPane, of what st says. With the ID of a shell that is no
+// more, it returns nil.
+func (w *window) startPane(t *tab, st start) *pane {
 	w.next++
 	p := &pane{
-		id: fmt.Sprint(w.next), tab: t, shell: shellName(loginShell()),
-		program: ui.NewSignal(""), running: ui.NewSignal(false), state: ui.NewSignal(agentQuiet), tool: ui.NewSignal(""),
-		dir: ui.NewSignal(dir), branch: ui.NewSignal(""), find: newFind(),
-	}
-	if current.Shell != "" {
-		p.shell = shellName(current.Shell)
+		id: fmt.Sprint(w.next), key: newKey(), opener: st.opener, opened: time.Now(), owner: w, tab: t,
+		program: ui.NewSignal(""), running: ui.NewSignal(false), report: ui.NewSignal(idleReport), tool: ui.NewSignal(""), talk: ui.NewSignal(talk{}),
+		elapsed: ui.NewSignal(time.Duration(0)), result: ui.NewSignal(result{}),
+		dir: ui.NewSignal(st.dir), branch: ui.NewSignal(""), find: newFind(),
 	}
 	o := terminalOptions(current)
-	o.Dir = dir
+	if len(o.Command) == 0 {
+		o.Command = []string{loginShell()}
+	}
+	if st.zsh && shellName(o.Command[0]) != "zsh" {
+		o.Command = []string{"/bin/zsh"}
+	}
+	p.shell = shellName(o.Command[0])
+	o.Dir, o.Env = st.dir, paneEnvironment(p.key)
 	// The menu's commands, for the keys it does not get: ⌘= is ⌘+ too, and
 	// Control-Tab goes through the tabs as in browsers.
 	o.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
 		switch {
 		case key == ui.KeyEqual && mods&^ui.Shift == ui.Super:
 			p.zoomBy(1)
+		case (key == ui.KeyUp || key == ui.KeyDown) && mods == ui.Super && !p.term.Viewport().Alt:
+			w.jump(p, key == ui.KeyDown) // as in Terminal; the menu's have Shift
 		case key == ui.KeyTab && mods == ui.Ctrl:
 			w.step(1)
 		case key == ui.KeyTab && mods == ui.Ctrl|ui.Shift:
@@ -220,49 +290,43 @@ func (w *window) newPane(t *tab, dir string) *pane {
 		return true
 	}
 	o.ContextMenu = func(m *ui.Menu) { w.paneMenu(m, p) }
-	// The callbacks run on a goroutine of the terminal.
-	o.OnTitle = func(title string) {
-		w.c.Post(func() {
-			p.titled(title)
-			if !p.reports && !strings.HasPrefix(title, ttyTitle) {
-				w.setState(p, titleState(title))
-			}
-		})
-	}
-	o.OnProgramStatus = func(all []terminal.ProgramStatus) {
-		w.c.Post(func() {
-			p.reports = len(all) > 0
-			w.setState(p, reportedState(all))
-		})
-	}
-	o.OnShellStatus = func(st terminal.ShellStatus) {
-		// What runs shows at once, not as watchTools looks next: programs
-		// take a moment to start, and those over at once don't show.
-		if st.Phase == terminal.ShellRunning {
-			w.lookIn(40*time.Millisecond, 120*time.Millisecond, 300*time.Millisecond, briefly+100*time.Millisecond)
-		} else {
-			w.lookIn(0)
-		}
-		w.c.Post(func() {
-			p.phase(st.Phase)
-			if st.Phase == terminal.ShellIdle { // the command may have changed them
-				p.reports = false
-				w.setState(p, agentQuiet)
-				w.refreshBranch(p)
-				w.refreshUsage()
-			}
-		})
-	}
-	o.OnDirChange = func(dir string) {
-		w.c.Post(func() {
-			p.dir.Set(dir)
-			w.refreshBranch(p)
-		})
-	}
 	o.OnSearch = func(st terminal.SearchStatus) { w.c.Post(func() { p.find.status.Set(st) }) }
-	o.OnBell = func() { w.c.Post(func() { w.bell(t) }) }
+	if st.shell != "" || keeps(current) && !st.alone {
+		q := request{Do: "open", ID: p.key, Opener: st.opener, Dir: st.dir, Env: o.Env, Scrollback: o.Scrollback}
+		q.Path, q.Args = shellCommand(o.Command)
+		if st.shell != "" {
+			q = request{Do: "attach", ID: st.shell}
+		}
+		l, err := connect(q)
+		switch {
+		case err == nil:
+			if !w.link(p, l, o) {
+				return nil
+			}
+			return p
+		case st.shell != "":
+			return nil
+		}
+		log.Print("the shells' server: ", err) // Relay runs the shell itself
+	}
+	// The callbacks run on a goroutine of the terminal.
+	o.OnTitle = func(title string) { w.c.Post(func() { w.titled(p, title) }) }
+	o.OnProgramStatus = func(all []terminal.ProgramStatus) { w.c.Post(func() { w.programs(p, all) }) }
+	o.OnShellStatus = func(st terminal.ShellStatus) {
+		at := time.Now()
+		w.looksAt(st)
+		w.c.Post(func() { w.shellSays(p, st, at) })
+	}
+	o.OnDirChange = func(dir string) { w.c.Post(func() { w.movedTo(p, dir) }) }
+	o.OnBell = func() { w.c.Post(func() { w.bell(p.tab) }) }
 	o.OnNotify = func(title, body string) { w.c.Post(func() { w.notify(p, title, body) }) }
 	o.OnExit = func(int) { w.c.Post(func() { w.closePane(p) }) }
+	if current.Shell == "" {
+		o.Command = nil // as terminals start the user's own
+		if st.zsh && p.shell == "zsh" && shellName(loginShell()) != "zsh" {
+			o.Command = []string{"/bin/zsh", "-l"}
+		}
+	}
 	term, err := terminal.New(o)
 	if err != nil {
 		showError("Relay can’t start "+p.shell, err)
@@ -273,6 +337,176 @@ func (w *window) newPane(t *tab, dir string) *pane {
 	return p
 }
 
+// shellCommand is the path of the shell that command starts and what it goes
+// by: a dash before its name, alone, makes it a login shell.
+func shellCommand(command []string) (path string, args []string) {
+	if len(command) == 1 {
+		return command[0], []string{"-" + filepath.Base(command[0])}
+	}
+	return command[0], command
+}
+
+// link has p show the shell that l is connected to, in a terminal of o.
+func (w *window) link(p *pane, l *link, o terminal.Options) bool {
+	p.link, p.key, p.opener, p.tty = l, l.id, l.first.Opener, l.first.TTY
+	l.on = func(e event) {
+		switch e.Kind {
+		case "title":
+			w.c.Post(func() { w.titled(p, e.Text) })
+		case "dir":
+			w.c.Post(func() { w.movedTo(p, e.Text) })
+		case "bell":
+			w.c.Post(func() { w.bell(p.tab) })
+		case "notify":
+			w.c.Post(func() { w.notify(p, e.Text, e.Body) })
+		case "programs":
+			w.c.Post(func() { w.programs(p, e.Programs) })
+		case "status":
+			w.looksAt(e.Status)
+			w.c.Post(func() { w.shellSays(p, e.Status, e.At) })
+		case "exit":
+			w.c.Post(func() { w.closePane(p) })
+		}
+	}
+	o.Conn, o.ResizeByConn, o.ShellIntegration, o.NoExitMessage = l, true, false, true
+	o.Command, o.Dir, o.Env = nil, "", nil
+	o.OnClear = func(terminal.Clear) bool { l.clear(); return true }
+	o.OnExit = func(int) {
+		if l.isLost() {
+			w.c.Post(func() { w.lostShell(p) })
+		}
+	}
+	term, err := terminal.New(o)
+	if err != nil {
+		l.Close()
+		showError("Relay can’t start "+p.shell, err)
+		return false
+	}
+	p.term, l.term = term, term
+	// What it is at since before the pane showed it.
+	st := l.first
+	if st.Dir != "" {
+		p.dir.Set(st.Dir)
+	}
+	p.title = st.Title
+	p.phase(st.Status.Phase)
+	if !st.Started.IsZero() {
+		p.began(st.Started)
+		p.program.Set(st.Title)
+	}
+	if len(st.Programs) > 0 {
+		p.reports = true
+		p.report.Set(reported(st.Programs))
+		p.since, p.worked = time.Now(), time.Now()
+	}
+	if st.Took > 0 && st.Status.Phase == terminal.ShellIdle {
+		p.result.Set(resultOf(st.Status, st.Took))
+		p.exit, p.hasExit = st.Status.ExitCode, st.Status.HasExitCode
+		if st.Missed && st.Took >= notifyAfter {
+			p.tab.unread.Set(true)
+		}
+	}
+	close(l.ready)
+	w.refreshBranch(p)
+	w.lookIn(0)
+	return true
+}
+
+// lostShell gives p, whose shell went with the server, a new one.
+func (w *window) lostShell(p *pane) {
+	t := p.tab
+	if w.closed || w.find(t.id) == nil || !slices.Contains(t.panes(), p) {
+		return
+	}
+	// One that ends as it starts is not to start again and again.
+	w.replacePane(p, start{dir: p.dir.Peek(), opener: p.opener, alone: time.Since(p.opened) < 10*time.Second})
+}
+
+// shellStatus is what the shell of p says that it does.
+func (p *pane) shellStatus() terminal.ShellStatus {
+	if p.link != nil {
+		return p.link.shellStatus()
+	}
+	return p.term.ShellStatus()
+}
+
+// clear clears p's screen, but for the line of its prompt.
+func (p *pane) clear() {
+	if p.link != nil {
+		p.link.clear()
+		return
+	}
+	p.term.ClearScreen()
+}
+
+// end ends the shell of p and what runs in it.
+func (p *pane) end() {
+	if p.link == nil {
+		p.term.Close()
+		return
+	}
+	go func() { // it may have to wait for what the user pasted
+		p.link.end()
+		p.term.Close()
+	}()
+}
+
+// leave closes p, whose shell runs on if the server keeps it.
+func (p *pane) leave() { p.term.Close() }
+
+// titled takes a title that the terminal of p got.
+func (w *window) titled(p *pane, title string) {
+	p.titled(title)
+	if p.tells && !p.reports {
+		if titleState(title) != p.report.Peek().state {
+			w.lookIn(50 * time.Millisecond) // the file is about to change
+		}
+	} else if !p.reports && !strings.HasPrefix(title, ttyTitle) {
+		w.setReport(p, report{state: titleState(title), progress: unknown})
+	}
+}
+
+// programs takes what the programs in p say that they do.
+func (w *window) programs(p *pane, all []terminal.ProgramStatus) {
+	p.reports = len(all) > 0
+	w.setReport(p, reported(all))
+}
+
+// movedTo takes the folder that the shell of p went to.
+func (w *window) movedTo(p *pane, dir string) {
+	p.dir.Set(dir)
+	w.refreshBranch(p)
+}
+
+// looksAt has what runs show at once, not as watchTools looks next: programs
+// take a moment to start, and those over at once don't show.
+func (w *window) looksAt(st terminal.ShellStatus) {
+	if st.Phase == terminal.ShellRunning {
+		w.lookIn(40*time.Millisecond, 120*time.Millisecond, 300*time.Millisecond, briefly+100*time.Millisecond)
+	} else {
+		w.lookIn(0)
+	}
+}
+
+// shellSays takes what the shell of p does since at.
+func (w *window) shellSays(p *pane, st terminal.ShellStatus, at time.Time) {
+	p.phase(st.Phase)
+	if st.Phase == terminal.ShellRunning {
+		p.began(at)
+	}
+	if st.Phase == terminal.ShellIdle { // the command may have changed them
+		w.ended(p, st, at)
+		p.exit, p.hasExit = st.ExitCode, st.HasExitCode
+		// Its prompt comes first, or the command would show twice.
+		time.AfterFunc(100*time.Millisecond, func() { w.c.Post(p.runPending) })
+		p.reports, p.tells = false, false
+		w.setReport(p, idleReport)
+		w.refreshBranch(p)
+		w.refreshUsage()
+	}
+	p.said(st.Phase)
+}
+
 // splitPane opens a pane beside p, or below it when vertical, with a shell
 // in the same folder. The two share p's room.
 func (w *window) splitPane(p *pane, vertical bool) {
@@ -280,17 +514,29 @@ func (w *window) splitPane(p *pane, vertical bool) {
 		mygo.Shell.Beep() // no room for two
 		return
 	}
-	dir := p.dir.Peek()
-	if !isFolder(dir) { // on another computer, or gone
-		dir = w.newTabFolder()
-	}
-	t := p.tab
-	added := w.newPane(t, dir)
+	added := w.newPane(p.tab, w.folderOf(p))
 	if added == nil {
 		return
 	}
 	// Before its view is made, which takes the focus for it.
-	t.focus.Set(added)
+	p.tab.focus.Set(added)
+	w.putBeside(p, added, vertical)
+}
+
+// folderOf is where a shell beside p starts: in its folder, unless that is on
+// another computer, or gone.
+func (w *window) folderOf(p *pane) string {
+	if dir := p.dir.Peek(); isFolder(dir) {
+		return dir
+	}
+	return w.newTabFolder()
+}
+
+// putBeside puts added into p's tab, in the half of p's room that is to the
+// right, or below when vertical.
+func (w *window) putBeside(p, added *pane, vertical bool) {
+	t := p.tab
+	added.tab = t
 	t.zoomed.Set(false)
 	t.layout.Set(t.layout.Peek().with(p, &layout{
 		vertical: vertical, first: &layout{pane: p}, second: &layout{pane: added}, percent: ui.NewSignal[float32](50),
@@ -302,15 +548,27 @@ func (w *window) splitPane(p *pane, vertical bool) {
 func (w *window) closePane(p *pane) {
 	t := p.tab
 	panes := t.panes()
-	i := slices.Index(panes, p)
-	if i < 0 || w.find(t.id) == nil {
+	if !slices.Contains(panes, p) || w.find(t.id) == nil {
 		return
 	}
 	if len(panes) == 1 {
 		w.closeTab(t.id)
 		return
 	}
+	w.rememberPane(p)
+	w.takeOut(p)
+	p.end()
+	w.leftFolder(p.dir.Peek())
+}
+
+// takeOut takes p out of its tab, which has others: the one beside it takes
+// its room, and the focus if it had it.
+func (w *window) takeOut(p *pane) {
+	t := p.tab
+	panes := t.panes()
+	w.forget(p)
 	if t.focus.Peek() == p {
+		i := slices.Index(panes, p)
 		next := panes[max(i-1, 0)]
 		if i == 0 {
 			next = panes[1]
@@ -323,7 +581,6 @@ func (w *window) closePane(p *pane) {
 		t.zoomed.Set(false)
 	}
 	t.layout.Set(left)
-	p.term.Close()
 }
 
 // requestClosePane closes p as the user asks, once they confirm it when a
@@ -437,29 +694,31 @@ func (w *window) restartPane(p *pane) {
 		if w.find(t.id) == nil || !slices.Contains(t.panes(), p) {
 			return // closed meanwhile
 		}
-		dir := p.dir.Peek()
-		if !isFolder(dir) {
-			dir = w.newTabFolder()
-		}
-		added := w.newPane(t, dir)
-		if added == nil {
-			return
-		}
-		if p.zoom != 0 {
-			added.zoom = p.zoom
-			added.term.SetFont(added.font(current))
-		}
-		if t.focus.Peek() == p {
-			t.focus.Set(added)
-		}
-		t.layout.Set(t.layout.Peek().with(p, &layout{pane: added}))
-		p.term.Close()
+		w.replacePane(p, start{dir: w.folderOf(p), opener: p.opener})
 	}
 	if !current.ConfirmClose || !p.running.Peek() {
 		restart()
 		return
 	}
 	w.confirm("Restart this pane?", fmt.Sprintf("“%s” is still running. Restarting the pane ends it.", p.name()), "Restart Pane", restart)
+}
+
+// replacePane has a new pane of st in the place of p.
+func (w *window) replacePane(p *pane, st start) {
+	t := p.tab
+	added := w.startPane(t, st)
+	if added == nil {
+		return
+	}
+	if p.zoom != 0 {
+		added.zoom = p.zoom
+		added.term.SetFont(added.font(current))
+	}
+	if t.focus.Peek() == p {
+		t.focus.Set(added)
+	}
+	t.layout.Set(t.layout.Peek().with(p, &layout{pane: added}))
+	p.end()
 }
 
 // zoomPane has the focused pane of t take all the room, or shows the others
@@ -484,16 +743,19 @@ func (w *window) focusTerminal() {
 // paneMenu adds the commands of p to its terminal's context menu.
 func (w *window) paneMenu(m *ui.Menu, p *pane) {
 	m.Separator()
-	m.Item("Split Right").OnClick(func() { w.splitPane(p, false) })
-	m.Item("Split Down").OnClick(func() { w.splitPane(p, true) })
-	m.Item("Restart Pane").OnClick(func() { w.restartPane(p) })
+	m.Item("Split Right").Shortcut(ui.Super, ui.KeyD).OnClick(func() { w.splitPane(p, false) })
+	m.Item("Split Down").Shortcut(ui.Super|ui.Shift, ui.KeyD).OnClick(func() { w.splitPane(p, true) })
 	if t := p.tab; len(t.panes()) > 1 {
-		m.Item(zoomLabel(t.zoomed.Peek())).OnClick(func() {
+		m.Item(zoomLabel(t.zoomed.Peek())).Shortcut(ui.Super|ui.Shift, ui.KeyEnter).OnClick(func() {
 			w.focusPane(p)
 			t.zoomPane()
 		})
+		m.Item("Equalize Pane Sizes").Shortcut(ui.Ctrl|ui.Super, ui.KeyEqual).OnClick(t.equalizePanes)
+		w.moveMenu(m, p)
 		m.Separator()
-		m.Item("Close Pane").OnClick(func() { w.requestClosePane(p) })
+		m.Item("Close Pane").Shortcut(ui.Super, ui.KeyW).OnClick(func() { w.requestClosePane(p) })
+	} else {
+		w.moveMenu(m, p)
 	}
 }
 
@@ -594,6 +856,7 @@ func (w *window) paneView(p *pane, room func() float32) {
 	over := ui.NewSignal(false)
 	w.card(func() {
 		w.paneHeader(p, over, room)
+		w.progressView(p)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
 			ui.Box().Style(s.Height(s.Fill), s.NoShrink(true), s.Dynamic(func() s.Attr {
 				if w.sliding.Get() {
@@ -608,6 +871,24 @@ func (w *window) paneView(p *pane, room func() float32) {
 	}).OnHover(func(in bool) { over.Set(in) })
 }
 
+// progressView makes the bar under p's header while its program tells how far
+// it is. It lies over the header's edge: the terminal keeps its size.
+func (w *window) progressView(p *pane) {
+	const height = 2*barPitch + barDot
+	ui.Show(func() bool { r := p.report.Get(); return r.state == agentWorking && r.progress != unknown }, func() {
+		percent := 0
+		bar := ui.Box().Style(
+			s.Position(s.Absolute), s.Left(16), s.Right(16), s.Top(cardHeader-height), s.Height(height), ui.Animate(quick), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+		).Draw(func(pt *ui.Painter, r ui.Rect) {
+			drawBar(pt, r, float32(percent)/100, true, colorDone, w.look().outline)
+		})
+		ui.Effect(func() {
+			percent = max(p.report.Get().progress, 0)
+			bar.Repaint()
+		})
+	})
+}
+
 // leads is whether p is the first of the panes that t shows, whose header
 // begins under the window's buttons while the sidebar is hidden.
 func (t *tab) leads(p *pane) bool { return t.zoomed.Get() || t.layout.Get().panes()[0] == p }
@@ -619,7 +900,7 @@ func (t *tab) leads(p *pane) bool { return t.zoomed.Get() || t.layout.Get().pane
 func (w *window) paneHeader(p *pane, over *ui.Signal[bool], room func() float32) {
 	t := p.tab
 	fits := func(buttons float32) bool {
-		left := room() - 2 - 16 - headerInset - 22 // with its icon
+		left := room() - 2 - 16 - headerInset - programWidth - 7 // with its icon
 		if !w.sidebar.Get() && t.leads(p) {
 			left -= w.cardLead()
 		}
@@ -633,13 +914,13 @@ func (w *window) paneHeader(p *pane, over *ui.Signal[bool], room func() float32)
 		return p.name()
 	}
 	w.cardHeaderView(func() bool { return t.leads(p) }, func() {
-		title := ui.Row().Style(s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Dynamic(func() s.Attr {
+		title := ui.Row().Style(s.MinWidth(0), s.Gap(7), s.Align(s.Center), s.Dynamic(func() s.Attr {
 			if focused() {
 				return s.TextColor(w.look().primary)
 			}
 			return s.TextColor(w.look().tertiary)
 		})).Children(func() {
-			drawIcon(p.icon, 16)
+			drawProgram(p.icon, func() mood { return p.moodOf(false) })
 			w.cutTooltip(w.label(name, p.dir.Get, shortPath), func() string {
 				if dir := p.dir.Get(); dir != "" && w.prefs.Get().ShowFolder {
 					return name() + "\n" + shortPath(dir)
@@ -647,6 +928,10 @@ func (w *window) paneHeader(p *pane, over *ui.Signal[bool], room func() float32)
 				return name()
 			})
 			ui.Show(func() bool { return p.branch.Get() != "" }, func() { w.branchView(p) })
+			w.openedView(p)
+			ui.Show(func() bool {
+				return room() >= statusRoom && (p.elapsed.Get() > 0 || p.result.Get().outcome != outcomeNone)
+			}, func() { w.statusView(p) })
 		})
 		if t.layout.Peek().pane == nil {
 			// The rest of the header drags the window.

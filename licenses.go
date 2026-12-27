@@ -23,6 +23,7 @@ var libraries = []struct{ name, license, file string }{
 	{"UTF8-CPP", "Boost 1.0", "UTF8-CPP"},
 	{"uucode", "MIT", "uucode"},
 	{"Wuffs", "Apache 2.0 or MIT", "Wuffs"},
+	{"Kubai Icons", "MIT", "Kubai"},
 	{"Program logos", "Several", "Logos"},
 }
 

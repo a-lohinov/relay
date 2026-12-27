@@ -14,7 +14,7 @@ struct RelaySettings: SettingsContainer {
         .confirmationDialog("Restore all settings to their defaults?", isPresented: $restoring) {
             Button("Restore Defaults", role: .destructive) { model.values = model.info.defaults }
         } message: {
-            Text("Your projects and open sessions aren’t affected.")
+            Text("Your projects and open tabs aren’t affected.")
         }
     }
 
@@ -38,30 +38,42 @@ struct RelaySettings: SettingsContainer {
     // MARK: General
 
     private var general: some SettingsContent {
-        SettingsPage("General", systemImage: "gearshape") {
-            PageIntroduction(title: "General", symbol: "gearshape")
+        SettingsPage("General", systemImage: "settings") {
+            PageIntroduction(title: "General", symbol: "settings")
             SettingsSection("Startup") {
                 Toggle("Open Relay at login", isOn: $model.values.openAtLogin)
                     .indexed("Open Relay at login", tags: ["startup", "launch", "login item"])
                 Toggle(isOn: $model.values.restoreTabs) {
-                    Text("Restore sessions from the last time")
-                    Text("Shells start again in the same folders. Running programs and output aren’t restored.")
+                    Text("Restore tabs from the last time")
+                    Text("Windows, sessions, and panes come back in the same folders.")
                 }
-                .indexed("Restore sessions from the last time", tags: ["startup", "launch", "tabs", "reopen", "panes"])
+                .indexed("Restore tabs from the last time", tags: ["startup", "launch", "tabs", "reopen", "panes"])
+                Toggle(isOn: $model.values.keepRunning) {
+                    Text("Keep programs running after Relay quits")
+                    Text("Relay shows them again when it opens. Closing a tab or window still ends them. Applies to new tabs.")
+                }
+                .disabled(!model.values.restoreTabs)
+                .indexed("Keep programs running after Relay quits", tags: ["background", "server", "persist", "tmux", "quit", "update", "restart"])
+                Toggle(isOn: $model.values.restoreAgents) {
+                    Text("Resume agents’ conversations")
+                    Text("After a restart of the Mac, Claude Code and Codex go on from where they were, without starting to work by themselves.")
+                }
+                .disabled(!model.values.restoreTabs)
+                .indexed("Resume agents’ conversations", tags: ["startup", "launch", "claude", "codex", "session", "restore", "reopen"])
                 Picker("New windows open with", selection: $model.values.tabAtLaunch) {
-                    Text("A New Session").tag(true)
+                    Text("A New Tab").tag(true)
                     Text("Start Screen").tag(false)
                 }
                 .indexed("New windows open with", tags: ["startup", "launch", "empty", "start screen"])
             }
-            SettingsSection("New Sessions") {
+            SettingsSection("New Tabs") {
                 Picker(selection: $model.values.folder) {
                     Text("Home Folder").tag(Folder.folderHome)
-                    Text("Current Session’s Folder").tag(Folder.folderCurrent)
+                    Text("Current Tab’s Folder").tag(Folder.folderCurrent)
                     Text("Other Folder").tag(Folder.folderCustom)
                 } label: {
                     Text("Start in")
-                    Text("Sessions in a project always start in the project’s folder.")
+                    Text("Tabs in a project always start in the project’s folder.")
                 }
                 .indexed("Start in", tags: ["working directory", "folder", "path", "cwd"])
                 FolderRow(path: $model.values.customFolder)
@@ -71,11 +83,11 @@ struct RelaySettings: SettingsContainer {
             SettingsSection("Closing") {
                 Toggle(isOn: $model.values.confirmClose) {
                     Text("Ask before closing running commands")
-                    Text("Applies to sessions, windows, and quitting Relay. Works with zsh.")
+                    Text("Applies to tabs, windows, and quitting Relay. Works with zsh.")
                 }
                 .indexed("Ask before closing running commands", tags: ["confirm", "close", "quit", "process"])
-                Toggle("Close the window with its last session", isOn: $model.values.closeWithLastTab)
-                    .indexed("Close the window with its last session", tags: ["close", "window", "empty"])
+                Toggle("Close the window with its last tab", isOn: $model.values.closeWithLastTab)
+                    .indexed("Close the window with its last tab", tags: ["close", "window", "empty"])
             }
             SettingsSection("Updates") {
                 Toggle(isOn: $model.values.autoUpdate) {
@@ -83,6 +95,12 @@ struct RelaySettings: SettingsContainer {
                     Text("Relay asks GitHub for a new version once a day.")
                 }
                 .indexed("Check for updates automatically", tags: ["version", "release", "upgrade"])
+                Toggle(isOn: $model.values.updateUnseen) {
+                    Text("Install updates while Relay is out of sight")
+                    Text("Relay restarts when none of its windows shows and nothing would be interrupted.")
+                }
+                .disabled(!model.values.autoUpdate)
+                .indexed("Install updates while Relay is out of sight", tags: ["version", "release", "upgrade", "automatic", "background"])
             }
             SettingsSection {
                 Button("Restore Defaults…", role: .destructive) { restoring = true }
@@ -95,23 +113,28 @@ struct RelaySettings: SettingsContainer {
     // MARK: Appearance
 
     private var appearance: some SettingsContent {
-        SettingsPage("Appearance", systemImage: "paintpalette") {
-            PageIntroduction(title: "Appearance", symbol: "paintpalette")
+        SettingsPage("Appearance", systemImage: "palette") {
+            PageIntroduction(title: "Appearance", symbol: "palette")
             SettingsSection("Appearance") {
                 AppearancePicker(selection: $model.values.appearance)
                     .indexed("Appearance", tags: ["theme", "light", "dark", "system", "color scheme"])
             }
-            SettingsSection("Window") {
-                Toggle(isOn: $model.values.translucent) {
-                    Text("Translucent background")
-                    Text("Shows the desktop, blurred, behind Relay’s windows.")
+            SettingsSection("Interface Style") {
+                VStack(spacing: 4) {
+                    InterfaceStylePicker(selection: $model.values.interfaceStyle)
+                    Text("Glass lets the desktop show, blurred, through Relay’s windows.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 4)
                 }
-                .indexed("Translucent background", tags: ["vibrancy", "transparency", "blur", "opacity"])
+                    .indexed("Interface Style", tags: ["liquid glass", "classic", "flat", "sidebar", "theme", "translucent", "vibrancy", "transparency", "blur", "opacity"])
+            }
+            SettingsSection("Window") {
                 Toggle(isOn: $model.values.showFolder) {
-                    Text("Show folder in session names")
+                    Text("Show folder in tab names")
                     Text("For example, “zsh ~” instead of “zsh”.")
                 }
-                .indexed("Show folder in session names", tags: ["sidebar", "tab", "title", "path"])
+                .indexed("Show folder in tab names", tags: ["sidebar", "tab", "title", "path"])
             }
             SettingsSection("Terminal Colors") {
                 themePicker("Light theme", "Used while Relay is light.", $model.values.lightTheme, model.info.lightThemes)
@@ -136,8 +159,8 @@ struct RelaySettings: SettingsContainer {
     // MARK: Terminal
 
     private var terminal: some SettingsContent {
-        SettingsPage("Terminal", systemImage: "terminal.fill") {
-            PageIntroduction(title: "Terminal", symbol: "terminal.fill")
+        SettingsPage("Terminal", systemImage: "terminal") {
+            PageIntroduction(title: "Terminal", symbol: "terminal")
             SettingsSection("Text") {
                 Picker("Font", selection: $model.values.fontFamily) {
                     Text("System Monospaced").tag("")
@@ -191,9 +214,9 @@ struct RelaySettings: SettingsContainer {
     // MARK: Shell
 
     private var shell: some SettingsContent {
-        SettingsPage("Shell", systemImage: "chevron.left.forwardslash.chevron.right") {
-            PageIntroduction(title: "Shell", summary: "Changes apply to new sessions.",
-                             symbol: "chevron.left.forwardslash.chevron.right")
+        SettingsPage("Shell", systemImage: "code") {
+            PageIntroduction(title: "Shell", summary: "Changes apply to new tabs.",
+                             symbol: "code")
             SettingsSection("Program") {
                 Picker("Shell", selection: $model.values.shell) {
                     Text("Login Shell (\(model.info.loginShell))").tag("")
@@ -201,10 +224,10 @@ struct RelaySettings: SettingsContainer {
                     ForEach(model.info.shells, id: \.self) { Text($0).tag($0) }
                 }
                 .indexed("Shell", tags: ["zsh", "bash", "fish", "command"])
-                Picker("Scrollback per session", selection: $model.values.scrollbackMB) {
+                Picker("Scrollback per tab", selection: $model.values.scrollbackMB) {
                     ForEach([1, 10, 50, 100, 500], id: \.self) { Text("\($0) MB").tag($0) }
                 }
-                .indexed("Scrollback per session", tags: ["history", "buffer", "memory", "lines"])
+                .indexed("Scrollback per tab", tags: ["history", "buffer", "memory", "lines"])
             }
             SettingsSection("Keyboard") {
                 Toggle(isOn: $model.values.optionAsAlt) {
@@ -247,12 +270,29 @@ struct RelaySettings: SettingsContainer {
     // MARK: Notifications
 
     private var notifications: some SettingsContent {
-        SettingsPage("Notifications", systemImage: "bell.badge") {
-            PageIntroduction(title: "Notifications", symbol: "bell.badge")
+        SettingsPage("Notifications", systemImage: "bell") {
+            PageIntroduction(title: "Notifications", symbol: "bell")
+            SettingsSection("Agents") {
+                Toggle(isOn: $model.values.agentNotifications) {
+                    Text("Notify when an agent finishes or needs you")
+                    Text("Only when you aren’t looking at its tab.")
+                }
+                .indexed("Notify when an agent finishes or needs you", tags: ["alerts", "banner", "permission", "question", "error", "claude", "codex"])
+                Toggle(isOn: $model.values.dockBadge) {
+                    Text("Show waiting tabs on the Dock icon")
+                    Text("Counts those that need an answer or have news. Muted tabs don’t count.")
+                }
+                .indexed("Show waiting tabs on the Dock icon", tags: ["badge", "count", "unread"])
+                Toggle(isOn: $model.values.menuBarAgents) {
+                    Text("Show agents in the menu bar")
+                    Text("While any run: which wait for you, which work, and for how long.")
+                }
+                .indexed("Show agents in the menu bar", tags: ["status", "icon", "overview", "claude", "codex"])
+            }
             SettingsSection("Programs") {
                 Toggle(isOn: $model.values.notifications) {
                     Text("Show notifications from programs")
-                    Text("Only when you aren’t looking at the program’s session.")
+                    Text("Only when you aren’t looking at the program’s tab.")
                 }
                 .indexed("Show notifications from programs", tags: ["alerts", "banner"])
                 Button("Open Notification Settings…") {
@@ -261,6 +301,13 @@ struct RelaySettings: SettingsContainer {
                     }
                 }
                 .indexed("Open Notification Settings", tags: ["system settings", "permission"])
+            }
+            SettingsSection("Commands") {
+                Toggle(isOn: $model.values.commandNotifications) {
+                    Text("Notify when a long command ends")
+                    Text("After 10 seconds or more, when you aren’t looking at its tab. Works with zsh.")
+                }
+                .indexed("Notify when a long command ends", tags: ["alerts", "banner", "build", "tests", "finished", "failed", "exit code"])
             }
             SettingsSection("Terminal Bell") {
                 Toggle(isOn: $model.values.bellSound) {
@@ -277,8 +324,8 @@ struct RelaySettings: SettingsContainer {
     // MARK: AI Tools
 
     private var tools: some SettingsContent {
-        SettingsPage("AI Tools", systemImage: "gauge.with.dots.needle.50percent") {
-            PageIntroduction(title: "AI Tools", symbol: "gauge.with.dots.needle.50percent")
+        SettingsPage("AI Tools", systemImage: "gauge") {
+            PageIntroduction(title: "AI Tools", symbol: "gauge")
             SettingsSection("Title Bar") {
                 Toggle("Show AI tools", isOn: Binding { !model.values.hideTools } set: { model.values.hideTools = !$0 })
                     .indexed("Show AI tools", tags: ["usage", "limits", "quota", "indicator", "cli"])
@@ -304,6 +351,22 @@ struct RelaySettings: SettingsContainer {
                     }
                 }
                 .indexed("Installed Tools", tags: ["ai", "cli"] + model.info.tools.map(\.name))
+            }
+            SettingsSection("Working in Relay") {
+                Picker(selection: $model.values.agentControl) {
+                    Text("Panes They Opened").tag(AgentControl.agentControlOwn)
+                    Text("All Panes").tag(AgentControl.agentControlAll)
+                    Text("No Panes").tag(AgentControl.agentControlNone)
+                } label: {
+                    Text("Agents can control")
+                    Text("Agents can open a pane beside theirs, run a command there, read its output, and type into it.")
+                }
+                .indexed("Agents can control", tags: ["ai", "claude", "codex", "command", "automation", "security", "permission", "relay run"])
+                Toggle(isOn: $model.values.agentSkill) {
+                    Text("Teach Claude Code and Codex to use panes")
+                    Text("Adds a skill to ~/.claude/skills and ~/.agents/skills. Turning this off removes it.")
+                }
+                .indexed("Teach Claude Code and Codex to use panes", tags: ["ai", "claude", "codex", "skill", "instructions", "automation"])
             }
             SettingsSection("Claude Code") {
                 Toggle(isOn: $model.values.claudeLimits) {
@@ -331,7 +394,23 @@ struct RelaySettings: SettingsContainer {
     private var shortcuts: some SettingsContent {
         SettingsPage("Shortcuts", systemImage: "command") {
             PageIntroduction(title: "Shortcuts", summary: "Shortcuts work in any keyboard layout.", symbol: "command")
-            SettingsSection("Sessions and Windows") { shortcutRows("Sessions and Windows") }
+            SettingsSection("From Any App") {
+                LabeledContent {
+                    HotkeyField(keys: $model.values.hotkey)
+                } label: {
+                    Text("Show or hide Relay")
+                    Text("Brings Relay to the front of the desktop you’re on.")
+                }
+                .indexed("Show or hide Relay", tags: ["keyboard", "hotkey", "global", "front"])
+                LabeledContent {
+                    HotkeyField(keys: $model.values.quickHotkey)
+                } label: {
+                    Text("Show or hide the quick terminal")
+                    Text("Opens a terminal over any app, full-screen ones too.")
+                }
+                .indexed("Show or hide the quick terminal", tags: ["keyboard", "hotkey", "global", "quick terminal", "quake", "drop down", "panel"])
+            }
+            SettingsSection("Tabs and Windows") { shortcutRows("Tabs and Windows") }
             SettingsSection("Panes") { shortcutRows("Panes") }
             SettingsSection("Terminal") { shortcutRows("Terminal") }
             SettingsSection("View") { shortcutRows("View") }
@@ -350,7 +429,7 @@ struct RelaySettings: SettingsContainer {
     // MARK: About
 
     private var about: some SettingsContent {
-        SettingsPage("About Relay", systemImage: "info.circle") {
+        SettingsPage("About Relay", systemImage: "info") {
             SettingsSection {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(nsImage: NSApp.applicationIconImage)
@@ -358,7 +437,7 @@ struct RelaySettings: SettingsContainer {
                         .frame(width: 48, height: 48)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Relay").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Relay").font(.title2).accessibilityAddTraits(.isHeader)
                         Text("A terminal for Mac.").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -430,7 +509,7 @@ struct FolderRow: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Choose the folder new sessions start in."
+        panel.message = "Choose the folder new tabs start in."
         if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path) }
         if panel.runModal() == .OK, let url = panel.url { path = url.path }
     }
@@ -440,17 +519,51 @@ struct FolderRow: View {
 struct AppearancePicker: View {
     @Binding var selection: Appearance
 
-    private static let options: [(Appearance, String)] = [
-        (.appearanceSystem, "System"), (.appearanceLight, "Light"), (.appearanceDark, "Dark"),
-    ]
+    var body: some View {
+        PictureChoices(selection: $selection, options: [
+            (.appearanceSystem, "System"), (.appearanceLight, "Light"), (.appearanceDark, "Dark"),
+        ]) { appearance in
+            switch appearance {
+            case .appearanceLight: MiniWindow(dark: false)
+            case .appearanceDark: MiniWindow(dark: true)
+            case .appearanceSystem:
+                MiniWindow(dark: false).overlay {
+                    MiniWindow(dark: true).mask {
+                        HStack(spacing: 0) {
+                            Color.clear
+                            Color.black
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The interface styles, each as the row of a chosen tab.
+struct InterfaceStylePicker: View {
+    @Binding var selection: InterfaceStyle
+
+    var body: some View {
+        PictureChoices(selection: $selection, options: [
+            (.interfaceStyleClassic, "Classic"), (.interfaceStyleGlass, "Glass"),
+        ]) { MiniRow(glass: $0 == .interfaceStyleGlass) }
+    }
+}
+
+/// Options to choose from by their pictures.
+struct PictureChoices<Option: Hashable, Picture: View>: View {
+    @Binding var selection: Option
+    let options: [(Option, String)]
+    @ViewBuilder let picture: (Option) -> Picture
 
     var body: some View {
         HStack(spacing: 20) {
-            ForEach(Self.options, id: \.0) { appearance, name in
-                let chosen = selection == appearance
-                Button { selection = appearance } label: {
+            ForEach(options, id: \.0) { option, name in
+                let chosen = selection == option
+                Button { selection = option } label: {
                     VStack(spacing: 8) {
-                        preview(appearance)
+                        picture(option)
                             .frame(width: 104, height: 68)
                             .clipShape(.rect(cornerRadius: 8, style: .continuous))
                             .overlay {
@@ -462,7 +575,7 @@ struct AppearancePicker: View {
                                     .strokeBorder(chosen ? Color.accentColor : .clear, lineWidth: 2.5)
                             }
                         Text(name)
-                            .fontWeight(chosen ? .semibold : .regular)
+                            .fontWeight(chosen ? .medium : .regular)
                             .foregroundStyle(chosen ? .primary : .secondary)
                     }
                     .contentShape(.rect)
@@ -474,21 +587,62 @@ struct AppearancePicker: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
     }
+}
 
-    @ViewBuilder private func preview(_ appearance: Appearance) -> some View {
-        switch appearance {
-        case .appearanceLight: MiniWindow(dark: false)
-        case .appearanceDark: MiniWindow(dark: true)
-        case .appearanceSystem:
-            MiniWindow(dark: false).overlay {
-                MiniWindow(dark: true).mask {
-                    HStack(spacing: 0) {
-                        Color.clear
-                        Color.black
-                    }
-                }
-            }
+/// The row of a chosen tab in small, flat or of glass, over the sidebar.
+struct MiniRow: View {
+    let glass: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var dark: Bool { scheme == .dark }
+    private var ink: Color { dark ? .white : .black }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(Color(white: dark ? 0.32 : 0.2).gradient)
+                .overlay { RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(.white.opacity(0.18)) }
+                .frame(width: 15, height: 12)
+            Capsule().fill(ink.opacity(0.45)).frame(width: 30, height: 4)
+            Spacer(minLength: 0)
         }
+        .padding(.leading, 8)
+        .frame(width: 82, height: 26)
+        .background {
+            Capsule()
+                .fill(fill)
+                .overlay { Capsule().strokeBorder(rim, lineWidth: 1) }
+                .shadow(color: .black.opacity(glass ? 0.22 : dark ? 0 : 0.08), radius: glass ? 4 : 1.5, y: glass ? 2 : 1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { backdrop }
+    }
+
+    /// The sidebar behind the row: plain, or with the desktop in it.
+    @ViewBuilder private var backdrop: some View {
+        if glass {
+            LinearGradient(
+                colors: [Color(red: 0.45, green: 0.55, blue: 0.95), Color(red: 0.75, green: 0.5, blue: 0.85), Color(red: 0.95, green: 0.65, blue: 0.5)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            .overlay(dark ? Color.black.opacity(0.6) : Color.white.opacity(0.55))
+        } else {
+            Color(white: dark ? 0.11 : 0.94)
+        }
+    }
+
+    private var fill: AnyShapeStyle {
+        if !glass { return AnyShapeStyle(Color(white: dark ? 0.2 : 1)) }
+        let stops: [Double] = dark ? [0.17, 0.07] : [0.55, 0.95]
+        return AnyShapeStyle(LinearGradient(colors: stops.map { .white.opacity($0) }, startPoint: .top, endPoint: .bottom))
+    }
+
+    private var rim: AnyShapeStyle {
+        if !glass { return AnyShapeStyle(ink.opacity(dark ? 0.14 : 0.1)) }
+        let stops: [Color] = dark
+            ? [.white.opacity(0.42), .white.opacity(0.06), .white.opacity(0.5)]
+            : [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.12)]
+        return AnyShapeStyle(LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom))
     }
 }
 
@@ -538,7 +692,7 @@ private struct ToolLogo: View {
             if let image {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
-                Image(systemName: "terminal").resizable().scaledToFit()
+                LineIcon(name: "terminal", size: 18)
             }
         }
         .frame(width: 18, height: 18)

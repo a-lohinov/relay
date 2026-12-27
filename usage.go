@@ -347,13 +347,20 @@ func (w *window) watchUsage(done <-chan struct{}) {
 var systemGlass = true
 
 // usageView makes the pill over the window's bottom right corner, of the
-// system's Liquid Glass where macOS has it: for each tool a ring with the
-// limit it is nearest to.
+// system's Liquid Glass where macOS has it, unless the user has it flat: for
+// each tool a ring with the limit it is nearest to.
 func (w *window) usageView() {
 	const height, inset = 32, cardMargin + 10
 	ui.Row().Label("Usage limits").Style(
 		s.Position(s.Absolute), s.Right(inset), s.Bottom(inset), s.Height(height), s.Radius(height/2), s.Padding(4), s.Gap(4), s.Align(s.Center),
-	).Material(glass.Glass{Native: systemGlass}).Children(func() {
+	).Children(func() {
+		// Behind the rings: the glass, or a flat surface.
+		behind := s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Radius(height/2))
+		ui.Show(w.glassy, func() {
+			ui.Box().Style(behind).Material(glass.Glass{Native: systemGlass})
+		}, func() {
+			ui.Box().Style(behind, s.BorderWidth(1), s.BorderColor(raisedBorder), s.Background(raisedColor))
+		})
 		ui.For(w.usage, func(u usage) string { return fmt.Sprint(u.name, u.at.UnixNano(), u.note) }, w.usageRing)
 	})
 }
@@ -376,12 +383,15 @@ func (w *window) usageRing(u usage) {
 					lk := w.look()
 					drawRing(p, r, 2, 0, used()/100, lk.outline, usageColor(used(), lk.primary))
 				}
-			}).Children(func() { drawIcon(func() *ui.SVG { return u.icon }, 14) })
+			}).Children(func() { drawLogo(u.icon, 14) })
 			if n := used(); n >= usageNear {
 				ui.Text(fmt.Sprintf("%.0f%%", n)).Style(s.Margin(0, 8, 0, 0), s.SingleLine(true), s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(16), s.FontFeatures("tnum"))
 			}
 		})
-	w.hint(b, func() string { return u.name + "\n" + strings.Join(u.lines(time.Now()), "\n") })
+	ui.TooltipBase(b, func() string { return u.name + "\n" + strings.Join(u.lines(time.Now()), "\n") }, func(tip ui.Element) {
+		tip.Style(tipLook, s.Padding(9, 12, 10, 12))
+		w.usageTip(u, time.Now())
+	})
 }
 
 // fullest returns the percent used of the limit that u is nearest to.
@@ -435,4 +445,33 @@ func span(d time.Duration) string {
 		return fmt.Sprintf("%d h", minutes/60)
 	}
 	return fmt.Sprintf("%d min", minutes)
+}
+
+// usageTip makes the tooltip of u's ring: each of its limits, with a bar.
+func (w *window) usageTip(u usage, now time.Time) {
+	const width, height = 72*barPitch - (barPitch - barDot), 4*barPitch - (barPitch - barDot)
+	quiet := s.Of(s.FontWeight(s.Regular), s.TextColor(colorTertiary), s.FontFeatures("tnum"))
+	ui.Text(u.name)
+	if u.note != "" {
+		ui.Text(u.note).Style(quiet)
+		return
+	}
+	for _, l := range u.limits {
+		used := l.now(now)
+		ui.Column().Style(s.Width(width), s.Padding(6, 0, 4, 0), s.Gap(4)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(l.name).Style(quiet)
+				ui.Text(fmt.Sprintf("%.0f%% used", used)).Style(quiet, s.TextColor(usageColor(used, colorSecondary)))
+			})
+			ui.Box().Style(s.Width(width), s.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
+				drawBar(p, r, float32(used/100), false, usageColor(used, colorDone), capBorder)
+			})
+			if now.Before(l.resets) {
+				ui.Text("Resets in "+span(l.resets.Sub(now))).Style(quiet, s.FontSize(12), s.FixedLineHeight(16))
+			}
+		})
+	}
+	if old := now.Sub(u.at); old >= time.Minute {
+		ui.Text("Updated "+span(old)+" ago").Style(quiet, s.FontSize(12), s.FixedLineHeight(16))
+	}
 }

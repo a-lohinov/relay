@@ -88,8 +88,10 @@ struct SettingsSplit: View {
 
     private var sidebarButton: some View {
         let title = columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar"
-        return Button(title, systemImage: "sidebar.left") {
+        return Button {
             withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
+        } label: {
+            Label { Text(title) } icon: { LineIcon(name: "sidebar", size: 16) }
         }
         .help(title)
     }
@@ -209,7 +211,7 @@ private struct PageLabel: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            PageIcon(symbol: symbol ?? "gearshape", size: 20)
+            PageIcon(symbol: symbol ?? "settings", size: 20)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                 if !detail.isEmpty {
@@ -235,7 +237,7 @@ struct PageIntroduction: View {
             VStack(alignment: .leading, spacing: 12) {
                 PageIcon(symbol: symbol, size: 40)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(title).font(.title2).accessibilityAddTraits(.isHeader)
                     if !summary.isEmpty {
                         Text(summary)
                             .font(.subheadline)
@@ -257,20 +259,18 @@ struct PageIcon: View {
 
     private var color: Color {
         switch symbol {
-        case "paintpalette": .indigo
-        case "bell.badge": .red
-        case "terminal.fill": .blue
-        case "chevron.left.forwardslash.chevron.right": .green
+        case "palette": .indigo
+        case "bell": .red
+        case "terminal": .blue
+        case "code": .green
         case "command": .orange
-        case "gauge.with.dots.needle.50percent": .purple
+        case "gauge": .purple
         default: .gray
         }
     }
 
     var body: some View {
-        Image(systemName: symbol)
-            // The widest symbol is drawn smaller, to fit its tile.
-            .font(.system(size: size * (symbol.hasPrefix("chevron") ? 0.4 : 0.52), weight: .semibold))
+        LineIcon(name: symbol, size: size * 0.6)
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(color.gradient, in: .rect(cornerRadius: size * 0.25))

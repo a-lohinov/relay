@@ -14,7 +14,7 @@ go test ./...
 scripts/test-build.sh
 ```
 
-Builds `build/test/Relay Test.app` from the working tree, uncommitted changes included. It has its own settings and sessions, so it runs beside the installed Relay, and it doesn't update itself. Run it again after each change; a release is then made from the same code.
+Builds `build/dev/Relay Dev.app` from the working tree, uncommitted changes included. It has its own settings and sessions, so it runs beside the installed Relay, and it doesn't update itself. Run it again after each change; a release is then made from the same code.
 
 ## Release
 

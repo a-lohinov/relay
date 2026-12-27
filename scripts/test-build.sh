@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds "Relay Test" from the working tree, uncommitted changes included,
-# into build/test/Relay Test.app. Its name and identifier are its own, so it
+# Builds "Relay Dev" from the working tree, uncommitted changes included,
+# into build/dev/Relay Dev.app. Its name and identifier are its own, so it
 # runs beside the installed Relay with its own settings and tabs, and it never
 # updates itself to a release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-name="Relay Test"
-out="$PWD/build/test"
+name="Relay Dev"
+out="$PWD/build/dev"
 src="$out/src"
 mkdir -p "$out"
 rm -rf "$src" "$out/dist"
@@ -20,8 +20,9 @@ done | tar -cf - --null -T - | tar -xf - -C "$src"
 
 edit() { /usr/bin/plutil "$@" "$src/mygo.json"; }
 edit -replace name -string "$name"
-edit -replace identifier -string "$(/usr/bin/plutil -extract identifier raw -o - mygo.json).test"
+edit -replace identifier -string "$(/usr/bin/plutil -extract identifier raw -o - mygo.json).dev"
 edit -remove updates
+edit -replace urlSchemes -json '["relay-dev"]' # commandName in cli.go
 services=macos.infoPlist.NSServices
 for i in $(seq 0 $(($(/usr/bin/plutil -extract $services raw -o - mygo.json) - 1))); do
 	label=$(/usr/bin/plutil -extract "$services.$i.NSMenuItem.default" raw -o - mygo.json)

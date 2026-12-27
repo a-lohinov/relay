@@ -36,7 +36,7 @@ Follow the steps in order, and stop at the first that fails.
 ## 3. Verify
 
 Run `go tool mygo vet` and `go test -timeout 5m ./...`. Then run
-`scripts/test-build.sh` for the user to try Relay Test.
+`scripts/test-build.sh` for the user to try Relay Dev.
 
 ## 4. Ask, then publish
 

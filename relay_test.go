@@ -4,9 +4,13 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/preferences"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -116,8 +120,8 @@ func TestLayout(t *testing.T) {
 }
 
 func TestMatching(t *testing.T) {
-	all := []action{{title: "Go to zsh", detail: "calm-reef"}, {title: "New Session"}, {title: "New Window"}, {title: "Rename Session"}}
-	for query, want := range map[string]string{"": "Go to zsh,New Session,New Window,Rename Session", "new": "New Session,New Window", "session": "New Session,Rename Session", "reef zsh": "Go to zsh", "x": ""} {
+	all := []action{{title: "Go to zsh", detail: "calm-reef"}, {title: "New Tab"}, {title: "New Window"}, {title: "Rename Tab"}}
+	for query, want := range map[string]string{"": "Go to zsh,New Tab,New Window,Rename Tab", "new": "New Tab,New Window", "tab": "New Tab,Rename Tab", "reef zsh": "Go to zsh", "x": ""} {
 		var got []string
 		for _, a := range matching(all, query) {
 			got = append(got, a.title)
@@ -145,6 +149,62 @@ func TestShortPath(t *testing.T) {
 	for path, want := range map[string]string{"/Users/me": "~", "/Users/me/dev": "~/dev", "/Users/meow": "/Users/meow", "/": "/"} {
 		if got := shortPath(path); got != want {
 			t.Errorf("%s is %s", path, got)
+		}
+	}
+}
+
+func TestWasOpaque(t *testing.T) {
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	t.Cleanup(func() {
+		_ = preferences.Set(settingsKey, nil)
+		_ = preferences.Set(translucentKey, nil)
+	})
+	for _, c := range []struct {
+		name       string
+		saved, old any
+		want       bool
+	}{
+		{"nothing saved", nil, nil, false},
+		{"opaque, before the styles", map[string]any{"Translucent": false}, nil, true},
+		{"opaque glass", map[string]any{"Translucent": false, "InterfaceStyle": "glass"}, nil, true},
+		{"translucent", map[string]any{"Translucent": true, "InterfaceStyle": "classic"}, nil, false},
+		{"the first versions' setting", nil, false, true},
+		{"glass chosen since", map[string]any{"InterfaceStyle": "glass"}, false, false},
+	} {
+		_ = preferences.Set(settingsKey, c.saved)
+		_ = preferences.Set(translucentKey, c.old)
+		if got := wasOpaque(); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSplitKeys(t *testing.T) {
+	for keys, want := range map[string][]string{"⇧⌘D": {"⇧", "⌘", "D"}, "⌘,": {"⌘", ","}, "esc": {"esc"}, "": nil} {
+		if got := splitKeys(keys); !slices.Equal(got, want) {
+			t.Errorf("splitKeys(%q) = %q, want %q", keys, got, want)
+		}
+	}
+}
+
+func TestMarked(t *testing.T) {
+	for _, c := range []struct{ text, query, want string }{
+		{"New Tab", "new t", "[New T]ab"},
+		{"New Worktree…", "new t", "[New] Worktree…"},
+		{"New Worktree…", "tree new", "[New] Work[tree]…"},
+		{"Настройки", "настр", "[Настр]ойки"},
+		{"New Tab", "", "New Tab"},
+	} {
+		var got string
+		for _, run := range marked(c.text, c.query, s.Attr{}) {
+			if run.Style == (s.Attr{}) {
+				got += run.Text
+			} else {
+				got += "[" + run.Text + "]"
+			}
+		}
+		if got != c.want {
+			t.Errorf("marked(%q, %q) = %q, want %q", c.text, c.query, got, c.want)
 		}
 	}
 }

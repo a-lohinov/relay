@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"image/png"
 	"os"
 	"slices"
 	"strings"
@@ -27,23 +29,29 @@ type opened struct {
 	t  *testing.T
 }
 
+// keep is whether the windows that open makes have a server keep their shells.
+var keep bool
+
 // open opens a window, with what restored has.
 func open(t *testing.T, restored *savedWindow) *opened {
 	t.Helper()
-	word()
-	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	if !keep {
+		mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	}
 	current = defaults
-	current.Shell = "/bin/sh" // the user's own may take its time
+	current.Shell = "/bin/sh"  // the user's own may take its time
+	current.KeepRunning = keep // most run their shells themselves
 	current.HideTools = true
 	menuBar = newMenuBar()
 	w := &window{
 		tabs: ui.NewSignalFunc([]*tab(nil), nil), groups: ui.NewSignalFunc([]*group(nil), nil), usage: ui.NewSignalFunc([]usage(nil), nil),
-		selected: ui.NewSignal(""), sidebar: ui.NewSignal(true), palette: ui.NewSignal(false),
-		prefs: ui.NewSignal(current), contrast: ui.NewSignal(false),
+		selected: ui.NewSignal(""), sidebar: ui.NewSignal(true), palette: ui.NewSignal(false), drafting: ui.NewSignal(false),
+		overview: ui.NewSignal(false), agents: ui.NewSignalFunc([]agentRow(nil), slices.Equal[[]agentRow]), clock: ui.NewSignal(time.Time{}),
+		repo: ui.NewSignal[*repository](nil), making: ui.NewSignal(""),
+		prefs: ui.NewSignal(current), contrast: ui.NewSignal(false), trading: ui.NewSignal(false), slot: ui.NewSignal(slot{}), held: ui.NewSignal[any](nil),
 		sidebarWidth: ui.NewSignal[float32](sidebarUsual), resizing: ui.NewSignal(false), dragging: ui.NewSignal(false),
 		sliding: ui.NewSignal(false), looks: make(chan struct{}, 1), restored: restored,
 	}
-	w.hints.w = w
 	o := &opened{window: w, t: t, tt: ui.NewTesterWith(w.view, 1100, 700, ui.TesterOptions{Dark: os.Getenv("DARK") == "1"})}
 	o.tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 80, Bottom: 48})
 	o.tt.Frame()
@@ -281,20 +289,20 @@ func TestPalette(t *testing.T) {
 	o.tt.MoveTo(still)
 	o.openPalette()
 	o.tt.Advance(time.Second)
-	is("opening under the pointer", "New Session")
+	is("opening under the pointer", "New Tab")
 
 	all := o.actions()
 	last := all[len(all)-1].title
 	o.tt.Key(0, ui.KeyUp)
 	is("Up from the first", last)
 	o.tt.Key(0, ui.KeyDown)
-	is("Down from the last", "New Session")
+	is("Down from the last", "New Tab")
 	o.tt.Key(ui.Super, ui.KeyDown)
 	o.tt.Advance(time.Second)
 	is("Command-Down", last)
 	o.tt.Key(ui.Super, ui.KeyUp)
 	o.tt.Advance(time.Second)
-	is("Command-Up", "New Session")
+	is("Command-Up", "New Tab")
 
 	o.tt.MoveTo(middle("New Window"))
 	is("the pointer", "New Window")
@@ -316,4 +324,84 @@ func TestPalette(t *testing.T) {
 	is("typing", "Hide Sidebar")
 	o.tt.Key(0, ui.KeyEnter)
 	o.until("the command", func() bool { return !o.palette.Peek() && !o.sidebar.Peek() })
+}
+
+// TestTabsAndSessions has the plus button open a tab beside the one shown, and
+// New Session one in a group of its own, and folds a session away.
+func TestTabsAndSessions(t *testing.T) {
+	o := open(t, nil)
+	first := o.tabs.Peek()[0]
+	o.newTab(nil)
+	if n := len(tabsIn(o.tabs.Peek(), first.group)); n != 2 || len(o.groups.Peek()) != 1 {
+		t.Fatalf("New Tab: %d tabs in the session, of %d sessions", n, len(o.groups.Peek()))
+	}
+	o.newSession()
+	shown := o.find(o.selected.Peek())
+	if len(o.groups.Peek()) != 2 || shown.group == first.group {
+		t.Fatalf("New Session: %d sessions", len(o.groups.Peek()))
+	}
+	menu := func(at, want string) {
+		t.Helper()
+		if err := o.tt.RightClick(at); err != nil {
+			t.Fatal(at, err)
+		}
+		if got := strings.Join(o.tt.Menu(), ", "); got != want {
+			t.Errorf("the menu of %s: %s", at, got)
+		}
+		o.tt.CloseMenu()
+	}
+	o.tt.Advance(time.Second) // for the new rows to be there
+	menu("New Tab", "New Tab, New Session, -, New Tab from Template…, Add Project…")
+	menu(shown.group.name.Peek(), "New Tab in Session, -, Rename Session…, Color, -, Move Session Up, Move Session Down, -, Close Session")
+	o.shiftGroup(shown.group, -1)
+	if o.groups.Peek()[0] != shown.group || !o.trading.Peek() {
+		t.Error("the session did not glide up")
+	}
+	o.tt.Advance(time.Second)
+	if o.trading.Peek() {
+		t.Error("the rows still glide")
+	}
+}
+
+// A group without tabs is as high open as closed.
+func TestEmptyGroupKeepsItsHeight(t *testing.T) {
+	o := open(t, nil)
+	empty, below := o.addGroup("empty", ""), o.addGroup("below", "")
+	o.tt.Advance(time.Second)
+	at := below.row.LayoutBounds().Y
+	for _, is := range []bool{false, true} {
+		empty.open.Set(is)
+		for range 20 {
+			o.tt.Advance(30 * time.Millisecond)
+			if y := below.row.LayoutBounds().Y; y != at {
+				t.Fatalf("the group below went from %v to %v with open %v", at, y, is)
+			}
+		}
+	}
+}
+
+// An icon moves as the pointer comes to it, and rests again by itself.
+func TestIconsMove(t *testing.T) {
+	lit := ui.NewSignal(false)
+	tt := ui.NewTesterWith(func() { drawIcon(func() *ui.SVG { return bellIcon }, iconSize, lit.Get) }, 32, 32, ui.TesterOptions{})
+	defer tt.Close()
+	picture := func() string {
+		var b bytes.Buffer
+		_ = png.Encode(&b, tt.Image())
+		return b.String()
+	}
+	tt.Frame()
+	rest := picture()
+	lit.Set(true)
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	if picture() == rest {
+		t.Error("the icon stands still")
+	}
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+	}
+	if picture() != rest {
+		t.Error("the icon doesn't come to rest")
+	}
 }

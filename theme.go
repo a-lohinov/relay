@@ -20,6 +20,12 @@ var (
 	colorHover    = s.LightDark(s.Hex("#f2f2f2"), s.Hex("#1a1a1a")) // Hover
 	colorOutline  = s.LightDark(s.Hex("#d6d6d6"), s.Hex("#3a3a3a")) // of what is Active, and the track of rings
 	colorActive   = s.LightDark(s.Hex("#ebebeb"), s.Hex("#1f1f1f")) // Active
+	colorChosen   = s.LightDark(s.Hex("#ffffff"), s.Hex("#242424")) // the row of the tab shown
+	// The terminal's reds, which read on its background.
+	colorFailed = s.LightDark(s.Hex("#c42b2b"), s.Hex("#f05050"))
+	// What waits for the user, and what is done.
+	colorNeeds = s.LightDark(s.Hex("#a85400"), s.Hex("#f2a33c"))
+	colorDone  = s.LightDark(s.Hex("#0f7a3d"), s.Hex("#74d79a"))
 )
 
 // The same colors over the translucent material: fills tint what shows
@@ -34,6 +40,7 @@ var (
 	glassHover     = s.LightDark(s.RGBA(0, 0, 0, 0.05), s.RGBA(255, 255, 255, 0.06))
 	glassOutline   = s.LightDark(s.RGBA(0, 0, 0, 0.1), s.RGBA(255, 255, 255, 0.12))
 	glassActive    = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.1))
+	glassChosen    = s.LightDark(s.RGBA(255, 255, 255, 0.85), s.RGBA(255, 255, 255, 0.12))
 )
 
 // The terminal's colors in light and dark windows, on the design's
@@ -71,6 +78,14 @@ var (
 var (
 	raisedColor  = s.LightDark(s.Hex("#ffffff"), s.Hex("#1f1f1f"))
 	raisedBorder = s.LightDark(s.Hex("#e0e0e0"), s.Hex("#333333"))
+	// frameColor is around what is raised, as the palette's list.
+	frameColor = s.LightDark(s.Hex("#ededed"), s.Hex("#121212"))
+	// Tooltips, and the caps of keys.
+	tipColor   = s.LightDark(s.Hex("#ffffff"), s.Hex("#2a2a2c"))
+	tipBorder  = s.LightDark(s.Hex("#dedee0"), s.Hex("#3d3d40"))
+	colorFound = s.LightDark(s.RGBA(74, 98, 255, 0.16), s.RGBA(130, 150, 255, 0.28)) // what a search found
+	capColor   = s.LightDark(s.Hex("#f6f6f7"), s.Hex("#1b1b1d"))
+	capBorder  = s.LightDark(s.Hex("#dcdcdf"), s.Hex("#434347"))
 )
 
 // themes returns the colors of the terminal in light and dark windows that
